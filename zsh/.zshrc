@@ -24,6 +24,11 @@ done
 autoload -Uz compinit
 compinit
 
+# Some kubectl packages omit the Zsh completion file.
+if (( $+functions[compdef] && $+commands[kubectl] )) && [[ -z ${_comps[kubectl]-} ]]; then
+  source <(kubectl completion zsh)
+fi
+
 # Fn+Left/Right on macOS send Home/End. Keep these keys usable without a
 # framework, even when xterm-kitty terminfo is unavailable on the host.
 for keymap in emacs viins vicmd; do
