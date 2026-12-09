@@ -41,7 +41,12 @@ class RealKubieCycleTests(unittest.TestCase):
             (fixture / "bin").mkdir()
             api_guard = fixture / "api-attempted"
             kubectl = fixture / "bin/kubectl"
-            kubectl.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(api_guard))}\nexit 99\n")
+            # Shell startup can generate completions locally without contacting the API.
+            kubectl.write_text(
+                "#!/bin/sh\n"
+                'if [ "$#" -eq 2 ] && [ "$1" = completion ] && [ "$2" = zsh ]; then exit 0; fi\n'
+                f"touch {shlex.quote(str(api_guard))}\nexit 99\n"
+            )
             kubectl.chmod(0o755)
             (fixture / ".kube/kubie.yaml").write_text(
                 f"shell: zsh\nprompt:\n  disable: true\nbehavior:\n  validate_namespaces: false\n"
