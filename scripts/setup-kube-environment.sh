@@ -16,10 +16,13 @@ is_uv_venv() {
 check_runtime() {
   is_uv_venv "$1" && [ -x "$1/bin/python" ] || return 1
   python_version=$("$1/bin/python" -IBS -c '
-import site, sys
+import sys, sysconfig
 if sys.version_info < (3, 10):
     sys.exit(1)
-sys.path.extend(site.getsitepackages([sys.argv[1]]))
+# With -S, Debian and Ubuntu may only list system dist-packages. Ask for
+# the venv scheme explicitly, with the Python 3.10 POSIX fallback.
+scheme = "venv" if "venv" in sysconfig.get_scheme_names() else "posix_prefix"
+sys.path.append(sysconfig.get_path("purelib", scheme=scheme, vars={"base": sys.argv[1]}))
 import yaml
 if yaml.__version__ != sys.argv[2] or yaml.safe_load("ok") != "ok":
     sys.exit(1)
