@@ -80,7 +80,9 @@ class RealKubieCycleTests(unittest.TestCase):
             if (integration / ".zshenv").exists():
                 # Match Kitty's initial launch. Kubie then starts its own shell
                 # without re-injecting this native integration, as in real use.
-                env.update(KITTY_SHELL_INTEGRATION="enabled", ZDOTDIR=str(integration))
+                config = (ROOT / "kitty/.config/kitty/kitty.conf").read_text()
+                options = re.search(r"^shell_integration (.+)$", config, re.M)[1]
+                env.update(KITTY_SHELL_INTEGRATION=options, ZDOTDIR=str(integration))
             pid, fd = pty.fork()
             if pid == 0:
                 os.chdir(fixture / "project")
@@ -100,8 +102,10 @@ class RealKubieCycleTests(unittest.TestCase):
                         ready = re.search(rb"\x1b\]777;fixture-ready;[0-9]+\x07", output)
                         alternate = re.search(rb"\x1b\[\?(1049|1047|47)h", output)
                         if (kind == "prompt" and ready) or (kind == "tui" and alternate):
+                            self.assertNotIn(b"\x1b]133;C;cmdline", output)
                             for key, value in re.findall(rb"\x1b\]1337;SetUserVar=([^=;]+)=([^\x07]*)\x07", output):
                                 variables[key.decode()] = base64.b64decode(value).decode()
+                                self.assertNotIn("argument-marker", variables[key.decode()])
                             marks = re.findall(rb"\x1b\]133;([AC])", output)
                             if marks:
                                 at_prompt = marks[-1] == b"A"
@@ -112,18 +116,13 @@ class RealKubieCycleTests(unittest.TestCase):
                 self.fail(f"No {kind} state in the isolated Kubie PTY. Output tail: {output[-1500:]!r}")
 
             def render(expected, prompt_output=None, htop=False, prompt_label=None):
-                group = os.tcgetpgrp(fd)
-                rows = subprocess.check_output([TOOLS["ps"], "-axo", "pid=,pgid=,comm="], text=True)
-                foreground = []
-                for row in rows.splitlines():
-                    fields = row.strip().split(None, 2)
-                    if len(fields) == 3 and fields[1] == str(group):
-                        foreground.append((int(fields[0]), Path(fields[2]).name.strip("()")))
-                foreground_pid, executable = max(foreground) if foreground else (pid, "zsh")
+                # Each fixture job is a single command. Inspect only its PTY group leader.
+                foreground_pid = os.tcgetpgrp(fd)
                 if htop:
-                    self.assertIn("htop", [item[1] for item in foreground])
+                    executable = subprocess.check_output([TOOLS["ps"], "-p", str(foreground_pid), "-o", "comm="], text=True)
+                    self.assertEqual(Path(executable.strip()).name, "htop")
                 window = SimpleNamespace(id=9001, user_vars=dict(variables), child_is_remote=False,
-                    child=SimpleNamespace(pid=pid, pid_for_cwd=foreground_pid, foreground_cmdline=[executable], foreground_environ={}),
+                    child=SimpleNamespace(pid=pid, pid_for_cwd=foreground_pid),
                     at_prompt=at_prompt, get_cwd_of_child=lambda: str(fixture / "project"))
                 tab = SimpleNamespace(name="", active_window=window)
                 fast = ModuleType("kitty.fast_data_types")
@@ -144,7 +143,7 @@ class RealKubieCycleTests(unittest.TestCase):
                 os.write(fd, b"kubie ctx -n app\n")
                 render("PROD LAB core01 / app", wait_for("prompt"), prompt_label="[PROD] LAB core01 / app")
                 for iteration in range(2):
-                    os.write(fd, b"htop --readonly --pid $$\n")
+                    os.write(fd, b"DEMO=folder/argument-marker htop --readonly --pid $$\n")
                     wait_for("tui")
                     render("PROD LAB core01 / app htop", htop=True)
                     os.write(fd, b"q")

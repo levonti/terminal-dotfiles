@@ -60,18 +60,16 @@ fi
 # Publish local prompt state explicitly, including shells nested by Kubie.
 if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
   _terminal_dotfiles_publish_state() {
-    local phase=$1 program=${2-} directory=$PWD context=${_terminal_dotfiles_kube_label-} encoded
+    local phase=$1 directory=$PWD context=${_terminal_dotfiles_kube_label-} encoded
     local namespace=${_terminal_dotfiles_kube_namespace-}
     directory=${directory//[[:cntrl:]]/}
-    program=${program//[[:cntrl:]]/}
     directory=${directory//\\/\\\\}; directory=${directory//\"/\\\"}
     context=${context//\\/\\\\}; context=${context//\"/\\\"}
     context=${context//$'\033'/\\u001b}; context=${context//[[:cntrl:]]/}
-    program=${program//\\/\\\\}; program=${program//\"/\\\"}
     namespace=${namespace//\\/\\\\}; namespace=${namespace//\"/\\\"}
     namespace=${namespace//[[:cntrl:]]/}
-    encoded=$(printf '{"v":1,"pid":%s,"phase":"%s","cwd":"%s","context":"%s","command":"%s","kube_env":"%s","kube_color":"%s","kube_category":"%s","kube_namespace":"%s"}' \
-      "$$" "$phase" "$directory" "$context" "$program" "${_terminal_dotfiles_kube_env-}" "${_terminal_dotfiles_kube_color-}" "${_terminal_dotfiles_kube_category-}" "$namespace" | command base64 | command tr -d '\r\n')
+    encoded=$(printf '{"v":1,"pid":%s,"phase":"%s","cwd":"%s","context":"%s","command":"","kube_env":"%s","kube_color":"%s","kube_category":"%s","kube_namespace":"%s"}' \
+      "$$" "$phase" "$directory" "$context" "${_terminal_dotfiles_kube_env-}" "${_terminal_dotfiles_kube_color-}" "${_terminal_dotfiles_kube_category-}" "$namespace" | command base64 | command tr -d '\r\n')
     printf '\033]1337;SetUserVar=terminal_dotfiles_state=%s\007' "$encoded"
   }
   _terminal_dotfiles_kubie_title() {
@@ -92,15 +90,15 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
       fi
     fi
     _terminal_dotfiles_publish_state prompt
+    # Expand the exit status with the prompt, after all PROMPT_COMMAND hooks.
+    local mark='\[\e]133;D;$?\a\e]133;A\a\]'
+    [[ ${PS1-} == *"$mark"* ]] || PS1="$mark${PS1-}"
     return "$previous_status"
   }
   _terminal_dotfiles_tab_command() {
-    local line program
-    line=$(HISTTIMEFORMAT='' builtin history 1)
-    line=${line#*[[:digit:]]*[[:space:]]}
-    line=${line#"${line%%[![:space:]]*}"}
-    program=${line%%[[:space:]]*}
-    _terminal_dotfiles_publish_state running "${program##*/}"
+    # History can contain private data or a different command (HISTIGNORE).
+    _terminal_dotfiles_publish_state running
+    printf '\033]133;C\007'
   }
   if [[ ${PROMPT_COMMAND[*]-} != *'_terminal_dotfiles_kubie_title'* ]]; then
     if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then

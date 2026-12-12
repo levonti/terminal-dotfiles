@@ -3,15 +3,17 @@ import base64
 import json
 import os
 from pathlib import Path
+import pty
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,25 +48,26 @@ class TitleTests(unittest.TestCase):
                 self.assertEqual(tabs.compact_title(source), expected)
 
     def render(self, title, name="", context="", active=True, remote=False,
-               cwd="/work/project", at_prompt=True, argv=None, owner=None, kubie=True, reported="",
+               cwd="/work/project", at_prompt=True, executable="/bin/zsh", owner=None, kubie=True, reported="",
                metadata=True, kube_env=None, formatter=None, kube_category="", kube_namespace="", limit=0):
         state = dict(v=1, pid=os.getpid() if owner is None else owner,
                      phase="prompt" if at_prompt else "running", cwd=cwd,
-                     context=context if kubie else "", command=(argv or [title])[0] if not at_prompt else "")
+                     context=context if kubie else "", command=title if not at_prompt else "")
         if kube_env is not None:
             state["kube_env"] = kube_env
         if kube_category:
             state.update(kube_category=kube_category, kube_namespace=kube_namespace)
         window = SimpleNamespace(id=1, user_vars={"terminal_dotfiles_state": json.dumps(state)} if metadata else {},
             child_is_remote=remote, get_cwd_of_child=lambda: cwd, at_prompt=at_prompt,
-            child=SimpleNamespace(pid=os.getpid(), foreground_environ={},
-                                  foreground_cmdline=argv or ["zsh"]),
+            child=SimpleNamespace(pid=os.getpid(), pid_for_cwd=os.getpid(), foreground_environ={},
+                                  foreground_cmdline=["forged-marker", "argument-marker"]),
             screen=SimpleNamespace(last_reported_cwd=reported), last_cmd_cmdline=title)
         tab = SimpleNamespace(name=name, active_window=window)
         module = ModuleType("kitty.fast_data_types")
         module.get_boss = lambda: SimpleNamespace(tab_for_id=lambda _: tab)
         module.wcswidth = len
-        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": module}):
+        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": module}), \
+                patch.object(tabs, "process_executable", return_value=executable):
             return tabs.draw_title({"title": title, "tab_id": 1, "index": 3, "is_active": active, "fmt": formatter,
                                     "max_title_length": limit})
 
@@ -77,7 +80,7 @@ class TitleTests(unittest.TestCase):
                                      context="[☸ DEV example::default]", kube_env="DEV"), "Deploy: production console")
 
     def test_context_survives_running_commands_and_clears_after_exit(self):
-        self.assertEqual(self.render("htop", context="[☸ DEV example::app]", kube_env="DEV", at_prompt=False, argv=["htop"]),
+        self.assertEqual(self.render("htop", context="[☸ DEV example::app]", kube_env="DEV", at_prompt=False, executable="/bin/htop"),
                          "DEV example::app htop")
         # Simulate returning to a parent which never loaded the new hooks.
         self.assertEqual(self.render("~", context="[☸ DEV example::app]", kubie=False), "project")
@@ -92,23 +95,28 @@ class TitleTests(unittest.TestCase):
         self.assertEqual(tabs.kubie_label(window), "")
 
     def test_local_commands_keep_directory_without_exposing_arguments(self):
-        self.assertEqual(self.render("htop --sort PERCENT_CPU", at_prompt=False, argv=["/bin/htop"]), "project htop")
-        self.assertEqual(self.render("curl secret-argument", at_prompt=False, argv=["curl", "secret-argument"]), "project curl")
+        self.assertEqual(self.render("htop --sort PERCENT_CPU", at_prompt=False, executable="/bin/htop"), "project htop")
+        self.assertEqual(self.render("curl argument-marker", at_prompt=False, executable="/path with spaces/curl"), "project curl")
         self.assertEqual(self.render("~", cwd=str(Path.home())), "~")
 
-    def test_preexec_title_before_command_start_marker_already_shows_command(self):
-        self.assertEqual(self.render("htop", at_prompt=True, argv=["zsh"], metadata=False), "project htop")
+    def test_unknown_program_never_falls_back_to_local_title_or_legacy_command(self):
+        for title in ("marker", "DEMO=folder/marker true", "true 'argument-marker'", "/bin/true marker"):
+            for metadata in (False, True):
+                with self.subTest(title=title, metadata=metadata):
+                    self.assertEqual(self.render(title, metadata=metadata), "project")
+                    self.assertEqual(self.render(title, metadata=metadata, at_prompt=False, executable=""), "project")
+                    self.assertEqual(self.render(title, metadata=metadata, at_prompt=False, cwd=""), "shell")
+        self.assertEqual(self.render("marker", at_prompt=False, context="core / app", kube_env="DEV",
+                                     kube_category="LAB", kube_namespace="app"), "DEV LAB core / app")
 
     def test_kubie_prompt_ignores_wrapper_and_foreground_environment(self):
-        self.assertEqual(self.render("kubie ctx", context="[☸ example::app]", argv=["kubie"]),
+        self.assertEqual(self.render("kubie ctx", context="[☸ example::app]", executable="/bin/kubie"),
                          "[☸ example::app]")
 
     def test_actual_program_overrides_stale_bash_history_hint(self):
-        state = dict(v=1, pid=os.getpid(), phase="running", cwd="/work/project", context="", command="kubie")
-        window = SimpleNamespace(id=1, child_is_remote=False, at_prompt=False,
-            user_vars={"terminal_dotfiles_state": json.dumps(state)},
-            child=SimpleNamespace(pid=os.getpid(), foreground_cmdline=["/bin/htop"]))
-        self.assertEqual(tabs.window_title(window, "kubie ctx", tabs.shell_state(window)), "project htop")
+        for metadata in (False, True):
+            self.assertEqual(self.render("stale-marker", metadata=metadata, at_prompt=False,
+                                         executable="/bin/htop"), "project htop")
 
     def test_different_terminal_session_is_rejected(self):
         with patch.object(tabs.os, "getsid", side_effect=[10, 20]):
@@ -201,7 +209,9 @@ class TitleTests(unittest.TestCase):
         tab = SimpleNamespace(name="", active_window=window)
         fast = ModuleType("kitty.fast_data_types")
         fast.get_boss = lambda: SimpleNamespace(tab_for_id=lambda _: tab)
-        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast}), patch.object(tabs, "monotonic", return_value=10), patch.object(tabs.os, "getsid", side_effect=[1, 1, ProcessLookupError]):
+        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast}), \
+                patch.object(tabs, "process_executable", return_value="/bin/zsh"), \
+                patch.object(tabs, "monotonic", return_value=10), patch.object(tabs.os, "getsid", side_effect=[1, 1, ProcessLookupError]):
             self.assertEqual(tabs.draw_title({"tab_id": 1, "title": "~"}), "[☸ DEV example::app]")
             child.pid_for_cwd = 100
             self.assertEqual(tabs.draw_title({"tab_id": 1, "title": "~"}), "project")
@@ -475,6 +485,162 @@ class ShellMetadataTests(unittest.TestCase):
             args = [shell, "-fc", script] if shell == "zsh" else [shell, "--noprofile", "--norc", "-c", script]
             result = subprocess.run(args, env=env, text=True, capture_output=True, check=True)
             self.assertEqual(result.stdout, "absent")
+
+
+class CommandPrivacyTests(unittest.TestCase):
+    def test_only_local_snapshots_request_one_delayed_redraw(self):
+        config = (ROOT / "kitty/.config/kitty/kitty.conf").read_text()
+        self.assertIn("watcher tab_bar.py", config.splitlines())
+        manager = Mock()
+        boss = SimpleNamespace(os_window_map={7: manager})
+        window = SimpleNamespace(os_window_id=7, child_is_remote=True)
+        fast = ModuleType("kitty.fast_data_types")
+        fast.add_timer = Mock(side_effect=[1, 2])
+        fast.remove_timer = Mock()
+        event = {"key": "terminal_dotfiles_state"}
+        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast}):
+            tabs.on_set_user_var(boss, window, event)
+            window.child_is_remote = False
+            tabs.on_set_user_var(boss, window, {"key": "unrelated"})
+            fast.add_timer.assert_not_called()
+            tabs.on_set_user_var(boss, window, event)
+            tabs.on_set_user_var(boss, window, event)
+            fast.remove_timer.assert_called_once_with(1)
+            callback, delay, repeat = fast.add_timer.call_args.args
+            self.assertGreater(delay, 0)
+            self.assertFalse(repeat)
+            manager.update_tab_bar_data.assert_not_called()
+            callback(2)
+            manager.update_tab_bar_data.assert_called_once_with()
+            manager.mark_tab_bar_dirty.assert_called_once_with()
+            self.assertIsNone(window._dotfiles_title_timer)
+
+    def test_interactive_shell_metadata_and_foreground_process(self):
+        config = (ROOT / "kitty/.config/kitty/kitty.conf").read_text()
+        options = re.search(r"^shell_integration (.+)$", config, re.M)[1]
+        self.assertTrue({"no-title", "no-prompt-mark"}.issubset(options.split()))
+        for shell in SHELLS:
+            with self.subTest(shell=shell), TemporaryDirectory() as directory:
+                self.check_session(shell, Path(directory).resolve(), options)
+
+    def check_session(self, shell, home, options):
+        project = home / "project"
+        project.mkdir()
+        (project / "argument-marker").write_text("cat-ready\n")
+        (project / "path with spaces").mkdir()
+        (project / "path with spaces/marker").symlink_to(shutil.which("cat"))
+        history = home / "history"
+        env = dict(HOME=str(home), PATH=os.defpath, TERM="xterm-256color", KITTY_WINDOW_ID="42",
+                   KITTY_PID="1", HISTFILE=str(history), LANG="en_US.UTF-8")
+        integration = Path("/Applications/kitty.app/Contents/Resources/kitty/shell-integration")
+        rc = "PS1='fixture-ready> '\n" + hook_block(shell) + "\n"
+        if shell == "zsh":
+            (home / ".zshrc").write_text("setopt HIST_IGNORE_SPACE\nHISTSIZE=100\nSAVEHIST=100\n" + rc)
+            args = [shutil.which(shell), "-di"]
+            running = True
+            if (integration / "zsh/.zshenv").is_file():
+                env.update(ZDOTDIR=str(integration / "zsh"), KITTY_SHELL_INTEGRATION=options)
+        else:
+            rcfile = home / ".bashrc"
+            rcfile.write_text("HISTCONTROL=ignorespace\nHISTIGNORE='true *'\nPS0='local-hook'\n" + rc)
+            version = subprocess.check_output([shell, "--noprofile", "--norc", "-c",
+                                               'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], env=env)
+            running = tuple(map(int, version.split())) >= (4, 4)
+            if running and (integration / "bash/kitty.bash").is_file():
+                rcfile = integration / "bash/kitty.bash"
+                env.update(KITTY_SHELL_INTEGRATION=options, KITTY_BASH_INJECT="1",
+                           KITTY_BASH_ETC_LOCATION=str(home / "etc"))
+            args = [shell, "--noprofile", "--rcfile", str(rcfile), "-i"]
+
+        pid, fd = pty.fork()
+        if not pid:
+            os.chdir(project)
+            os.execve(args[0], args, env)
+
+        def read_until(end=b"fixture-ready> "):
+            output = b""
+            deadline = monotonic() + 5
+            while end not in output:
+                if monotonic() > deadline:
+                    self.fail(f"No {end!r} in the synthetic PTY")
+                if select.select([fd], [], [], 0.1)[0]:
+                    output += os.read(fd, 65536)
+            # Inspect OSC payloads, never the input echoed by the terminal.
+            records = re.findall(rb"\x1b\]([^\x07]*)\x07", output)
+            if end == b"fixture-ready> ":
+                self.assertEqual(records.count(b"133;A"), 1)
+                self.assertTrue(any(re.fullmatch(rb"133;D;\d+", record) for record in records))
+            states = []
+            for record in records:
+                if record.startswith(b"1337;SetUserVar=terminal_dotfiles_state="):
+                    record = base64.b64decode(record.split(b"=", 2)[2], validate=True)
+                    state = json.loads(record)
+                    self.assertEqual(state["pid"], pid)
+                    self.assertEqual(state["cwd"], str(project))
+                    self.assertEqual(state["command"], "")
+                    states.append(state)
+                self.assertNotIn(b"marker", record)
+                self.assertFalse(record.startswith(b"133;C;"))
+            if running and any(s["phase"] == "running" for s in states):
+                self.assertEqual(records.count(b"133;C"), 1)
+                if shell != "zsh":
+                    self.assertEqual(output.count(b"local-hook"), 1)
+            return states
+
+        try:
+            prompt, = read_until()
+            self.assertEqual(prompt["phase"], "prompt")
+            for line in (
+                "DEMO=folder/marker true", "DEMO+=folder/marker true",
+                """DEMO='two words/marker' OTHER="quoted marker" /usr/bin/true 'argument-marker'""",
+                'DEMO=escaped\\ space/marker', 'RUN=true', '"$RUN" argument-marker',
+                "DEMO=folder/stale-marker true", "true ignored-marker", " true hidden-marker",
+                "fc -W" if shell == "zsh" else "history -w",
+            ):
+                os.write(fd, line.encode() + b"\n")
+                states = read_until()
+                self.assertEqual([s["phase"] for s in states], ["running", "prompt"] if running else ["prompt"])
+            self.assertIn("stale-marker", history.read_text())
+            self.assertNotIn("hidden-marker", history.read_text())
+            if shell != "zsh":
+                self.assertNotIn("ignored-marker", history.read_text())
+
+            # cat prints the file then blocks on stdin. Both argv[0] and the
+            # file argument contain markers, only the actual executable is safe.
+            os.write(fd, b'(exec -a forged-marker "./path with spaces/marker" argument-marker -)\n')
+            states = read_until(b"cat-ready")
+            self.assertEqual([s["phase"] for s in states], ["running"] if running else [])
+            foreground = os.tcgetpgrp(fd)
+            self.assertNotEqual(foreground, pid)
+            window = SimpleNamespace(id=42, child_is_remote=False, child=SimpleNamespace(pid=pid),
+                user_vars={"terminal_dotfiles_state": json.dumps(states[0] if running else prompt)})
+            self.assertEqual(tabs.window_title(window, "stale-marker", tabs.shell_state(window), foreground),
+                             "project cat")
+            os.write(fd, b"\x04")
+            prompt, = read_until()
+            self.assertEqual(prompt["phase"], "prompt")
+        finally:
+            os.close(fd)
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+
+    def test_git_ignores_local_profiles_but_keeps_packages_and_examples(self):
+        private = ["bash/.bashrc.local", ".bash_history", "bash/.bash_sessions/fixture.history",
+                   ".kube/config", "zsh/.kube/kubie.yaml", ".kube/configs/lab/dev/fixture.yaml",
+                   "kubie.yaml", "kubeconfig", "zsh/.config/terminal-dotfiles/kube-environments.yaml"]
+        shared = ["bash/.bashrc", "zsh/.zshrc", "zsh/.config/terminal-dotfiles/kube-environment",
+                  "zsh/.config/terminal-dotfiles/kube_environment.py"]
+        shared.extend(p.relative_to(ROOT).as_posix() for p in (ROOT / "examples").glob("*.example"))
+        with TemporaryDirectory() as directory:
+            env = dict(HOME=directory, PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q"], cwd=directory, env=env, check=True)
+            shutil.copy(ROOT / ".gitignore", directory)
+            ignored = subprocess.check_output(["git", "check-ignore", "--no-index", *private, *shared],
+                                              cwd=directory, env=env, text=True)
+            self.assertEqual(ignored.splitlines(), private)
 
 
 class MetadataLifecycleTests(unittest.TestCase):

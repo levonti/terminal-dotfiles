@@ -2,6 +2,9 @@
 *.swp
 *.swo
 *~
+**/.bash_history
+**/.bash_sessions/
+**/.bashrc.local
 **/.zsh_history
 **/.zcompdump*
 **/.zshrc.local
@@ -10,6 +13,12 @@
 **/terminal-dotfiles-network.conf
 **/starship.local.toml
 **/.ssh/
+**/.kube/
+**/kubeconfig
+**/kubeconfig.yaml
+**/kubeconfig.yml
+**/kubie.yaml
+**/kube-environments.yaml
 **/managed-ssh-hosts
 **/zoxide/
 private/

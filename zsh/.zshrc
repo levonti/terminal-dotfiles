@@ -68,21 +68,20 @@ fi
 # Kitty prompt/command hooks. Never install this protocol on remote SSH shells.
 if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
   _terminal_dotfiles_publish_state() {
-    local phase=$1 program=${2-} directory=$PWD context=${_terminal_dotfiles_kube_label-} encoded
+    local phase=$1 directory=$PWD context=${_terminal_dotfiles_kube_label-} encoded
     local namespace=${_terminal_dotfiles_kube_namespace-}
     directory=${directory//[[:cntrl:]]/}
-    program=${program//[[:cntrl:]]/}
     directory=${directory//\\/\\\\}; directory=${directory//\"/\\\"}
     context=${context//\\/\\\\}; context=${context//\"/\\\"}
     context=${context//$'\033'/\\u001b}; context=${context//[[:cntrl:]]/}
-    program=${program//\\/\\\\}; program=${program//\"/\\\"}
     namespace=${namespace//\\/\\\\}; namespace=${namespace//\"/\\\"}
     namespace=${namespace//[[:cntrl:]]/}
-    encoded=$(printf '{"v":1,"pid":%s,"phase":"%s","cwd":"%s","context":"%s","command":"%s","kube_env":"%s","kube_color":"%s","kube_category":"%s","kube_namespace":"%s"}' \
-      "$$" "$phase" "$directory" "$context" "$program" "${_terminal_dotfiles_kube_env-}" "${_terminal_dotfiles_kube_color-}" "${_terminal_dotfiles_kube_category-}" "$namespace" | command base64 | command tr -d '\r\n')
+    encoded=$(printf '{"v":1,"pid":%s,"phase":"%s","cwd":"%s","context":"%s","command":"","kube_env":"%s","kube_color":"%s","kube_category":"%s","kube_namespace":"%s"}' \
+      "$$" "$phase" "$directory" "$context" "${_terminal_dotfiles_kube_env-}" "${_terminal_dotfiles_kube_color-}" "${_terminal_dotfiles_kube_category-}" "$namespace" | command base64 | command tr -d '\r\n')
     printf '\033]1337;SetUserVar=terminal_dotfiles_state=%s\007' "$encoded"
   }
   _terminal_dotfiles_kubie_title() {
+    local previous_status=$?
     typeset -g _terminal_dotfiles_kube_label='' _terminal_dotfiles_kube_env=''
     _terminal_dotfiles_kube_color=''
     _terminal_dotfiles_kube_category=''
@@ -98,17 +97,13 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
       fi
     fi
     _terminal_dotfiles_publish_state prompt
+    printf '\033]133;D;%s\007\033]133;A\007' "$previous_status"
     return 0
   }
   _terminal_dotfiles_tab_command() {
-    local -a words
-    local program
-    words=(${(z)1})
-    while (( $#words )) && [[ ${words[1]} =~ '^[A-Za-z_][A-Za-z_0-9]*=' || ${words[1]} == (command|exec) ]]; do
-      shift words
-    done
-    program=${(Q)words[1]}
-    _terminal_dotfiles_publish_state running "${program:t}"
+    # Never parse or publish preexec arguments, even for a simple command.
+    _terminal_dotfiles_publish_state running
+    printf '\033]133;C\007'
     return 0
   }
   autoload -Uz add-zsh-hook
