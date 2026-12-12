@@ -157,11 +157,12 @@ def main():
         print(state['label'] + '\t' + state['color'] + '\t' + context + suffix)
         if '--with-category' in sys.argv:
             print(state['category'] + '\t' + namespace)
-    else:
-        rgb = ';'.join(str(int(state['color'][i:i+2], 16)) for i in (0, 2, 4))
-        badge = f'\033[1;38;2;23;27;36;48;2;{rgb}m[{state["label"]}]\033[0m'
-        detail = f'\033[38;2;162;173;189m{suffix}\033[0m' if suffix else ''
-        print(f'{badge} {state["category"]} {context}{detail}'.rstrip(), end='')
+        if '--with-prompt' not in sys.argv:
+            return
+    rgb = ';'.join(str(int(state['color'][i:i+2], 16)) for i in (0, 2, 4))
+    badge = f'\033[1;38;2;23;27;36;48;2;{rgb}m[{state["label"]}]\033[0m'
+    detail = f'\033[38;2;162;173;189m{suffix}\033[0m' if suffix else ''
+    print(f'{badge} {state["category"]} {context}{detail}'.rstrip(), end='')
 
 
 if __name__ == '__main__':

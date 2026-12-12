@@ -43,6 +43,11 @@ if command -v starship >/dev/null 2>&1; then
   eval "$(starship init bash)"
   _terminal_dotfiles_refresh_kube_prompt() {
     "${_terminal_dotfiles_previous_starship_precmd:-:}"
+    # Starship renders PS1 inside its precmd, before the final Kitty marks.
+    if declare -F _terminal_dotfiles_refresh_kube_state >/dev/null; then
+      _terminal_dotfiles_refresh_kube_state
+      return
+    fi
     local kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
     if [[ -n ${KUBIE_ACTIVE-} && -x $helper ]] &&
        kube_prompt=$("$helper" 2>/dev/null) && [[ -n $kube_prompt ]]; then
@@ -51,7 +56,8 @@ if command -v starship >/dev/null 2>&1; then
       unset TERMINAL_DOTFILES_KUBE_PROMPT
     fi
   }
-  if [[ ${starship_precmd_user_func-} != _terminal_dotfiles_refresh_kube_prompt ]]; then
+  if declare -F starship_precmd >/dev/null &&
+     [[ ${starship_precmd_user_func-} != _terminal_dotfiles_refresh_kube_prompt ]]; then
     _terminal_dotfiles_previous_starship_precmd=${starship_precmd_user_func-}
     starship_precmd_user_func=_terminal_dotfiles_refresh_kube_prompt
   fi
@@ -72,24 +78,33 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
       "$$" "$phase" "$directory" "$context" "${_terminal_dotfiles_kube_env-}" "${_terminal_dotfiles_kube_color-}" "${_terminal_dotfiles_kube_category-}" "$namespace" | command base64 | command tr -d '\r\n')
     printf '\033]1337;SetUserVar=terminal_dotfiles_state=%s\007' "$encoded"
   }
-  _terminal_dotfiles_kubie_title() {
-    local previous_status=$?
+  _terminal_dotfiles_refresh_kube_state() {
+    local metadata kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
+    unset TERMINAL_DOTFILES_KUBE_PROMPT
     _terminal_dotfiles_kube_label=''
     _terminal_dotfiles_kube_env=''
     _terminal_dotfiles_kube_color=''
     _terminal_dotfiles_kube_category=''
     _terminal_dotfiles_kube_namespace=''
-    if [[ -n ${KUBIE_ACTIVE-} && -x "$HOME/.config/terminal-dotfiles/kube-environment" ]]; then
-      local metadata
-      metadata=$("$HOME/.config/terminal-dotfiles/kube-environment" --state --with-category 2>/dev/null)
-      if [[ -n $metadata ]]; then
-        IFS=$'\t' read -r _terminal_dotfiles_kube_env _terminal_dotfiles_kube_color _terminal_dotfiles_kube_label <<< "$metadata"
-        if [[ $metadata == *$'\n'* ]]; then
-          IFS=$'\t' read -r _terminal_dotfiles_kube_category _terminal_dotfiles_kube_namespace <<< "${metadata#*$'\n'}"
-        fi
+    # Read two plain tab records and the colored prompt from one resolution.
+    if [[ -n ${KUBIE_ACTIVE-} && -x $helper ]] &&
+       metadata=$("$helper" --state --with-category --with-prompt 2>/dev/null) && [[ -n $metadata ]]; then
+      {
+        IFS=$'\t' read -r _terminal_dotfiles_kube_env _terminal_dotfiles_kube_color _terminal_dotfiles_kube_label
+        IFS=$'\t' read -r _terminal_dotfiles_kube_category _terminal_dotfiles_kube_namespace
+        IFS= read -r kube_prompt
+      } <<< "$metadata"
+      if [[ -n $kube_prompt && ${starship_precmd_user_func-} == _terminal_dotfiles_refresh_kube_prompt ]]; then
+        export TERMINAL_DOTFILES_KUBE_PROMPT="$kube_prompt"
       fi
     fi
     _terminal_dotfiles_publish_state prompt
+  }
+  _terminal_dotfiles_kubie_title() {
+    local previous_status=$?
+    if [[ ${starship_precmd_user_func-} != _terminal_dotfiles_refresh_kube_prompt ]]; then
+      _terminal_dotfiles_refresh_kube_state
+    fi
     # Expand the exit status with the prompt, after all PROMPT_COMMAND hooks.
     local mark='\[\e]133;D;$?\a\e]133;A\a\]'
     [[ ${PS1-} == *"$mark"* ]] || PS1="$mark${PS1-}"

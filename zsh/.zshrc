@@ -51,17 +51,6 @@ fi
 # Prompt shared by all terminals and both operating systems.
 if (( $+commands[starship] )); then
   eval "$(starship init zsh)"
-  _terminal_dotfiles_refresh_kube_prompt() {
-    local kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
-    if [[ -n ${KUBIE_ACTIVE-} && -x $helper ]] &&
-       kube_prompt=$("$helper" 2>/dev/null) && [[ -n $kube_prompt ]]; then
-      export TERMINAL_DOTFILES_KUBE_PROMPT="$kube_prompt"
-    else
-      unset TERMINAL_DOTFILES_KUBE_PROMPT
-    fi
-  }
-  autoload -Uz add-zsh-hook
-  add-zsh-hook precmd _terminal_dotfiles_refresh_kube_prompt
 fi
 
 # Publish a complete local shell snapshot; nested Kubie shells have no native
@@ -82,18 +71,23 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
   }
   _terminal_dotfiles_kubie_title() {
     local previous_status=$?
-    typeset -g _terminal_dotfiles_kube_label='' _terminal_dotfiles_kube_env=''
+    local metadata kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
+    unset TERMINAL_DOTFILES_KUBE_PROMPT
+    _terminal_dotfiles_kube_label=''
+    _terminal_dotfiles_kube_env=''
     _terminal_dotfiles_kube_color=''
     _terminal_dotfiles_kube_category=''
     _terminal_dotfiles_kube_namespace=''
-    if [[ -n ${KUBIE_ACTIVE-} && -x "$HOME/.config/terminal-dotfiles/kube-environment" ]]; then
-      local metadata
-      metadata=$("$HOME/.config/terminal-dotfiles/kube-environment" --state --with-category 2>/dev/null)
-      if [[ -n $metadata ]]; then
-        IFS=$'\t' read -r _terminal_dotfiles_kube_env _terminal_dotfiles_kube_color _terminal_dotfiles_kube_label <<< "$metadata"
-        if [[ $metadata == *$'\n'* ]]; then
-          IFS=$'\t' read -r _terminal_dotfiles_kube_category _terminal_dotfiles_kube_namespace <<< "${metadata#*$'\n'}"
-        fi
+    # Read two plain tab records and the colored prompt from one resolution.
+    if [[ -n ${KUBIE_ACTIVE-} && -x $helper ]] &&
+       metadata=$("$helper" --state --with-category --with-prompt 2>/dev/null) && [[ -n $metadata ]]; then
+      {
+        IFS=$'\t' read -r _terminal_dotfiles_kube_env _terminal_dotfiles_kube_color _terminal_dotfiles_kube_label
+        IFS=$'\t' read -r _terminal_dotfiles_kube_category _terminal_dotfiles_kube_namespace
+        IFS= read -r kube_prompt
+      } <<< "$metadata"
+      if [[ -n $kube_prompt ]] && (( $+commands[starship] )); then
+        export TERMINAL_DOTFILES_KUBE_PROMPT="$kube_prompt"
       fi
     fi
     _terminal_dotfiles_publish_state prompt
@@ -107,8 +101,22 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
     return 0
   }
   autoload -Uz add-zsh-hook
+  # Drop the separate hook when reloading an older configuration.
+  add-zsh-hook -d precmd _terminal_dotfiles_refresh_kube_prompt
   add-zsh-hook precmd _terminal_dotfiles_kubie_title
   add-zsh-hook preexec _terminal_dotfiles_tab_command
+elif (( $+commands[starship] )); then
+  _terminal_dotfiles_refresh_kube_prompt() {
+    local kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
+    if [[ -n ${KUBIE_ACTIVE-} && -x $helper ]] &&
+       kube_prompt=$("$helper" 2>/dev/null) && [[ -n $kube_prompt ]]; then
+      export TERMINAL_DOTFILES_KUBE_PROMPT="$kube_prompt"
+    else
+      unset TERMINAL_DOTFILES_KUBE_PROMPT
+    fi
+  }
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _terminal_dotfiles_refresh_kube_prompt
 fi
 
 # Use compatible terminfo for every SSH destination.
