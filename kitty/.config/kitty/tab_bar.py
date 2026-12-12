@@ -729,7 +729,13 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
 
 
 # Kitty runs geninclude scripts as __main__, separately from loading the tab renderer.
-if __name__ == "__main__" and sys.platform == "linux":
+if __name__ == "__main__" and sys.platform == "darwin":
+    # The same =/+ key in U.S. and Russian PC layouts, with or without Shift.
+    print("map ctrl+cmd+equal load_config_file")
+    print("map ctrl+cmd+shift+equal load_config_file")
+    # Keep the original comma shortcut working on the Russian Б key too.
+    print("map --allow-fallback=shifted,ascii ctrl+cmd+, load_config_file")
+elif __name__ == "__main__" and sys.platform == "linux":
     from platform import freedesktop_os_release
 
     try:

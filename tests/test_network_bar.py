@@ -11,7 +11,7 @@ import tab_bar as net
 
 
 class NetworkTests(unittest.TestCase):
-    def test_geninclude_enables_ubuntu_tab_shortcuts_and_24_04_panel(self):
+    def test_geninclude_platform_shortcuts_and_ubuntu_24_04_panel(self):
         panel = ["tab_bar_style custom", "tab_bar_min_tabs 1"]
         shortcuts = [f"map --allow-fallback=shifted,ascii ctrl+shift+{n} goto_tab {n}" for n in range(1, 10)]
         for platform, release, expected in (
@@ -20,7 +20,11 @@ class NetworkTests(unittest.TestCase):
             ("linux", {"ID": "ubuntu", "VERSION_ID": "26.04"}, shortcuts),
             ("linux", {"ID": "debian", "VERSION_ID": "24.04"}, []),
             ("linux", OSError("missing os-release"), []),
-            ("darwin", {}, []),
+            ("darwin", {}, [
+                "map ctrl+cmd+equal load_config_file",
+                "map ctrl+cmd+shift+equal load_config_file",
+                "map --allow-fallback=shifted,ascii ctrl+cmd+, load_config_file",
+            ]),
         ):
             with self.subTest(platform=platform, release=release):
                 output = StringIO()
