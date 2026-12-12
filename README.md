@@ -34,11 +34,20 @@ stow --no-folding --simulate --verbose --target="$HOME" zsh kitty starship &&
   sh scripts/install-bash.sh
 ```
 
-Stow creates five symlinks on a clean system, and the Bash installer adds a sixth. To migrate existing configuration files on Ubuntu 24.04, use the [migration instructions](#migrate-an-existing-ubuntu-2404-setup).
+Stow creates seven symlinks on a clean system, including two Kubernetes helper files. The Bash installer adds the eighth. To migrate existing configuration files on Ubuntu 24.04, use the [migration instructions](#migrate-an-existing-ubuntu-2404-setup).
 
 `--no-folding` keeps directories in `$HOME` as ordinary directories, so you can store private files alongside the managed symlinks. [GNU Stow manual](https://www.gnu.org/software/stow/manual/stow.html).
 
 Start `zsh -l` and run `starship --version`, `zoxide --version`, `fzf --version`, `type z`, and `type zi`. Then start `bash` and check that the prompt shows the `bash` label and that `z` and `zi` are still available. Run `exit` to return to Zsh. Check the Kitty version as described in the platform guide. If Zsh is already installed and your default shell is different, follow the guide's shell change step and log in again.
+
+### Check the installation
+
+Run `sh scripts/doctor.sh` from the checkout that supplies your links. It checks local versions, all eight links and exported path overrides without writing files, sourcing your overrides or contacting a cluster. Run it with the same environment as your terminal.
+
+- `ERROR` (exit 1) indicates a problem with Git, Perl, GNU Stow, Zsh, Bash, Kitty, Starship, a link or a configuration path. A readable `STARSHIP_CONFIG` is allowed.
+- `WARN` alone (exit 0) indicates an optional feature is unavailable, such as zoxide, fzf, the Zsh plugins or Kubernetes tooling. The check looks for kubectl on `PATH` without running it.
+
+For the optional Kubie runtime, `sh scripts/setup-kube-environment.sh --check` checks Python 3.10+ and PyYAML 6.0.3 offline. Omit `--check` to install or repair it with uv. Reruns reuse a healthy environment. The installer validates a replacement before switching and saves the old environment under `~/.local/share/terminal-dotfiles/.kube-env.*/previous`. It refuses to replace a symlink or a directory that is not a uv environment.
 
 ### Update settings
 
@@ -64,7 +73,7 @@ Apply the migration once the check passes.
 sh scripts/install.sh --migrate
 ```
 
-The installer reruns the checks and moves conflicting Zsh, Kitty, and Starship files into a new private `~/.terminal-dotfiles-backup.*` directory, preserving their relative paths. It also backs up a regular `~/.zshrc.zwc` file so Zsh loads the shared `.zshrc`. It then runs Stow in simulation mode, applies the plan, and verifies all five symlinks.
+The installer reruns the checks and moves conflicting Zsh, Kitty, and Starship files into a new private `~/.terminal-dotfiles-backup.*` directory, preserving their relative paths. It also backs up a regular `~/.zshrc.zwc` file so Zsh loads the shared `.zshrc`. It then runs Stow in simulation mode, applies the plan, and verifies all seven symlinks.
 
 If a step fails, the installer removes the links created in that run and restores the originals, including `.zshrc.zwc`. If it cannot restore a file, it leaves the file in the backup and prints the backup path. Rerunning a successful migration preserves existing links and backups.
 
