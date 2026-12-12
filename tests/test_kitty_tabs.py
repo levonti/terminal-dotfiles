@@ -16,9 +16,9 @@ import unittest
 from unittest.mock import Mock, patch
 from time import monotonic
 
+from shells import BASH_SHELLS, SHELLS
+
 ROOT = Path(__file__).resolve().parents[1]
-BASH_SHELLS = list(dict.fromkeys(str(Path(p).resolve()) for p in (shutil.which("bash"), "/bin/bash") if p and Path(p).exists()))
-SHELLS = BASH_SHELLS + (["zsh"] if shutil.which("zsh") else [])
 sys.path.insert(0, str(ROOT / "kitty/.config/kitty"))
 import tab_bar as tabs
 

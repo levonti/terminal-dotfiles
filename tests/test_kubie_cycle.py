@@ -38,9 +38,10 @@ class RealKubieCycleTests(unittest.TestCase):
             policy.write_text("context_labels:\n  'prod:fixture': core01\n")
             (fixture / ".kube").mkdir()
             (fixture / "project").mkdir()
-            (fixture / "bin").mkdir()
+            # .zshrc prepends Homebrew, then ~/.local/bin. Keep the guard first.
+            (fixture / ".local/bin").mkdir()
             api_guard = fixture / "api-attempted"
-            kubectl = fixture / "bin/kubectl"
+            kubectl = fixture / ".local/bin/kubectl"
             # Shell startup can generate completions locally without contacting the API.
             kubectl.write_text(
                 "#!/bin/sh\n"
@@ -67,7 +68,7 @@ class RealKubieCycleTests(unittest.TestCase):
                 "  if [[ $PS1 != *fixture-ready* ]]; then PS1+=$'%{\\e]777;fixture-ready;'\"$$\"$'\\a%}'; fi\n"
                 "  return 0\n}\n"
                 "add-zsh-hook precmd _fixture_ready\n")
-            path = list(dict.fromkeys([str(fixture / "bin"), *(str(Path(p).parent) for p in TOOLS.values()),
+            path = list(dict.fromkeys([str(kubectl.parent), *(str(Path(p).parent) for p in TOOLS.values()),
                                       *os.defpath.split(os.pathsep), "/usr/sbin", "/sbin"]))
             # HOME is scoped to the spawned test process only. Kubie's settings,
             # namespace history, shell rc files and htop settings stay disposable.

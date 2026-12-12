@@ -8,23 +8,59 @@ permissions:
   contents: read
 
 jobs:
-  ubuntu:
-    name: Ubuntu 24.04
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            runner: ubuntu-24.04
+          - name: macOS 15
+            runner: macos-15
+          - name: Debian 13
+            runner: ubuntu-24.04
+            container: debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Prepare Debian before checkout
+        if: matrix.container
+        run: |
+          . /etc/os-release
+          test "$ID-$VERSION_ID" = debian-13
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git gzip htop locales perl procps python3 \
+            shellcheck stow tar util-linux zsh
+          localedef -i en_US -f UTF-8 en_US.UTF-8
+
       - name: Check out the PR merge commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install system dependencies
+      - name: Record the tested merge, tree and parents
+        run: |
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "commit $GITHUB_SHA"
+          git -c safe.directory="$GITHUB_WORKSPACE" cat-file commit HEAD | sed -n '/^$/q; /^tree /p; /^parent /p'
+
+      - name: Install Ubuntu dependencies
+        if: matrix.name == 'Ubuntu 24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends htop shellcheck stow zsh
 
-      - name: Run ShellCheck
-        run: shellcheck scripts/*.sh
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install bash htop shellcheck stow
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
 
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -32,27 +68,58 @@ jobs:
           version: "0.11.7"
           enable-cache: false
 
-      - name: Install Starship and Kubie for the integration tests
+      - name: Verify and install integration tools
         run: |
-          tools_dir="$RUNNER_TEMP/terminal-dotfiles-tools"
-          mkdir -p "$tools_dir"
-          cd "$tools_dir"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output starship.tar.gz \
-            https://github.com/starship/starship/releases/download/v1.26.0/starship-x86_64-unknown-linux-musl.tar.gz
-          curl --fail --silent --show-error --location --retry 3 \
-            --output kubie \
-            https://github.com/kubie-org/kubie/releases/download/v0.28.0/kubie-linux-amd64
-          sha256sum --check --strict <<'SHA256'
+          tools=$(mktemp -d)
+          cd "$tools"
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              starship=x86_64-unknown-linux-musl
+              kubie=linux-amd64
+              kubectl=linux/amd64
+              checksum=(sha256sum)
+              cat > SHA256SUMS <<'SHA256'
           b7c232b0e8249d8e55a40beb79c5c43a7d370f3f9408bd215deb0170daeaadf3  starship.tar.gz
           73c33bf140e3a6bf4cb603c371d1189f5bcce85ccc4e48fcfef9cd64642ffead  kubie
+          123d8c8844f46b1244c547fffb3c17180c0c26dac9890589fe7e67763298748e  kubectl
           SHA256
+              ;;
+            Darwin-arm64)
+              starship=aarch64-apple-darwin
+              kubie=darwin-arm64
+              kubectl=darwin/arm64
+              checksum=(shasum -a 256)
+              cat > SHA256SUMS <<'SHA256'
+          c40b27b11f580411e068f2fa6c1be7830a387c0bc47a94d1d37f32b054c5361d  starship.tar.gz
+          d5e757c5cc608fefb7450dd4d395aaf9fc6a52f194af220c9a1fe7ed38570960  kubie
+          4bcf268eacdc1d2df74e37d86f639f27ca7dea3ae185b7b452b73b9fb5ddc14e  kubectl
+          SHA256
+              ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 -o starship.tar.gz \
+            "https://github.com/starship/starship/releases/download/v1.26.0/starship-$starship.tar.gz"
+          curl -fsSL --retry 3 -o kubie \
+            "https://github.com/kubie-org/kubie/releases/download/v0.28.0/kubie-$kubie"
+          curl -fsSL --retry 3 -o kubectl \
+            "https://dl.k8s.io/release/v1.36.0/bin/$kubectl/kubectl"
+          "${checksum[@]}" --check --strict SHA256SUMS
           tar -xzf starship.tar.gz starship
-          chmod +x kubie
-          printf '%s\n' "$tools_dir" >> "$GITHUB_PATH"
+          chmod +x kubie kubectl
+          if [ "$(id -u)" = 0 ]; then
+            # setup-uv may have placed its binary under the container's root home.
+            install -m 755 "$(command -v uv)" "$tools/uv"
+            chmod 755 "$tools"
+          fi
+          echo "$tools" >> "$GITHUB_PATH"
 
-      - name: Run the test suite
+      - name: Run all checks in a disposable profile
         run: |
-          uv venv --offline --python /usr/bin/python3 "$RUNNER_TEMP/terminal-dotfiles-venv"
-          uv pip install --python "$RUNNER_TEMP/terminal-dotfiles-venv/bin/python" PyYAML==6.0.3
-          "$RUNNER_TEMP/terminal-dotfiles-venv/bin/python" -B -m unittest discover -s tests -v
+          if [ "$(id -u)" = 0 ]; then
+            # The read-only directory regression must run without root privileges.
+            set -- runuser -u nobody --
+          else
+            set --
+          fi
+          "$@" env -i PATH="$PATH" LANG=en_US.UTF-8 \
+            bash scripts/ci.sh

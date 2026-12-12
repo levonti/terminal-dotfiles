@@ -10,17 +10,13 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from kube_fixture import ROOT, install
-
-
-BASH = list(dict.fromkeys(Path(p).resolve() for p in (shutil.which("bash"), "/bin/bash")
-                          if p and Path(p).is_file()))
-ZSH = shutil.which("zsh")
+from shells import BASH_SHELLS, ZSH
 
 
 @unittest.skipUnless(shutil.which("starship"), "Prompt integration requires Starship")
 class KubePromptTests(unittest.TestCase):
     def test_one_resolution_per_prompt(self):
-        for shell in [*BASH, *([ZSH] if ZSH else [])]:
+        for shell in [*BASH_SHELLS, *([ZSH] if ZSH else [])]:
             for kitty in (True, False):
                 with self.subTest(shell=shell, kitty=kitty), TemporaryDirectory() as directory:
                     self.check_cycle(shell, kitty, Path(directory).resolve())
