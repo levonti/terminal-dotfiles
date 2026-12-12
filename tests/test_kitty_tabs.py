@@ -290,7 +290,7 @@ class TitleTests(unittest.TestCase):
 class LayoutTests(unittest.TestCase):
     snapshot = ([(59, 1_000_000, 250_000), (60, 0, 0)], 1_000_000, 250_000, "ready")
 
-    def test_network_panel_survives_tab_alignment(self):
+    def renderer(self):
         class Screen:
             def __init__(self, columns):
                 self.columns = columns
@@ -306,22 +306,28 @@ class LayoutTests(unittest.TestCase):
                 start = self.cursor.x
                 self.row = (self.row[:start] + " " * count + self.row[start:])[:self.columns]
 
-        def extent(start, end):
-            return SimpleNamespace(x=SimpleNamespace(start=start, end=end),
-                                   shifted=lambda x: extent(start + x, end + x))
-
         fast = ModuleType("kitty.fast_data_types")
         fast.wcswidth = len
         api = ModuleType("kitty.tab_bar")
         api.apply_title_template = lambda draw_data, tab, index: f" {index} {tab.title} "
         api.draw_attributed_string = lambda value, screen: screen.draw(value)
         api.draw_tab_with_fade = self.fail
+        api.truncate_line = lambda value, width: value[:width - 1] + "…"
         utils = ModuleType("kitty.utils")
         utils.color_as_int = int
         modules = {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast,
                    "kitty.tab_bar": api, "kitty.utils": utils}
         draw_data = SimpleNamespace(os_window_id=1, tab_bar_edge="top", max_tab_title_length=40,
                                     tab_bg=lambda _: 0, tab_fg=lambda _: 0, default_bg=0)
+        return Screen, modules, fast, draw_data
+
+    def test_network_panel_survives_tab_alignment(self):
+        Screen, modules, fast, draw_data = self.renderer()
+
+        def extent(start, end):
+            return SimpleNamespace(x=SimpleNamespace(start=start, end=end),
+                                   shifted=lambda x: extent(start + x, end + x))
+
         tab = SimpleNamespace(title="project")
         tab._replace = lambda **_: tab
         for alignment, factor in (("center", 2), ("end", 1)):
@@ -361,6 +367,62 @@ class LayoutTests(unittest.TestCase):
                     else:
                         self.assertEqual(hit.start, (columns - end) // factor)
                         self.assertNotIn("Linux", screen.row)
+
+    def test_visual_matrix_badges_and_network(self):
+        # Reproduce the manual fixture with ASCII labels and a synthetic Kitty screen.
+        Screen, modules, fast, draw_data = self.renderer()
+        states = (dict(context="core01 / app", kube_env="PROD", kube_category="LAB", kube_namespace="app"),
+                  dict(context="", kube_env="?ENV", kube_category="?CAT"))
+        labels = [tabs.kubernetes_title(state, None) for state in states]
+        labels.extend(("api", "build", "docs", "logs", "infra", "editor"))
+        items = [SimpleNamespace(tab_id=i, title=label) for i, label in enumerate(labels, 1)]
+        for item in items:
+            item._replace = lambda item=item, **_: item
+
+        def current(tab_id):
+            state = states[tab_id - 1] if tab_id <= 2 else None
+            window = SimpleNamespace(_dotfiles_title_cache=(None, None, state, ""))
+            return SimpleNamespace(name="", active_window=window)
+
+        for platform, source in (("darwin", "Mac"), ("linux", "Linux")):
+            for count in (1, 8):
+                bar = SimpleNamespace(tab_bar_align="start", last_laid_out_tabs=items[:count])
+                boss = SimpleNamespace(os_window_map={1: SimpleNamespace(tab_bar=bar)}, tab_for_id=current)
+                fast.get_boss = lambda: boss
+                for columns in (80, 120, 160):
+                    with self.subTest(platform=platform, count=count, columns=columns), \
+                            patch.dict(sys.modules, modules), patch.object(tabs.sys, "platform", platform), \
+                            patch.object(tabs, "get_monitor", return_value=SimpleNamespace(snapshot=lambda: self.snapshot)):
+                        screen = Screen(columns)
+                        for i, item in enumerate(items[:count], 1):
+                            end = tabs.draw_tab(draw_data, screen, item, 0, columns, i, i == count,
+                                                SimpleNamespace(for_layout=False))
+                        row = screen.row
+                        self.assertEqual(re.findall(r" (\d) ", row[:end]), [str(i) for i in range(1, count + 1)])
+                        self.assertIn("1 PROD LAB", row)
+                        if count == 8:
+                            self.assertIn("2 ?ENV ?CAT", row)
+                        if count == 8 and columns == 80:
+                            self.assertNotIn(source, row)
+                            self.assertNotIn(" / app", row)
+                            continue
+                        self.assertIn("core01 / app", row)
+                        self.assertGreater(row.index(source), end + 1)
+                        self.assertIn("↓", row)
+                        self.assertIn("↑", row)
+                        self.assertEqual(row.count("b/s"), 2)
+                        self.assertEqual("·" in row, count == 1 or columns == 160)
+
+    def test_numbered_templates_shortcuts_and_text_contrast(self):
+        config = (ROOT / "kitty/.config/kitty/kitty.conf").read_text()
+        for number in range(1, 9):
+            self.assertIn(f"map super+{number} goto_tab {number}", config.splitlines())
+        for name in ("tab_title_template", "active_tab_title_template"):
+            self.assertRegex(config, rf"(?m)^{name} .*\{{index\}}.*\{{custom\}}")
+        colors = dict(re.findall(r"(?m)^(\w+) #([0-9a-fA-F]{6})$", config))
+        for prefix in ("active_tab", "inactive_tab"):
+            fg, bg = (bytes.fromhex(colors[f"{prefix}_{key}"]) for key in ("foreground", "background"))
+            self.assertGreaterEqual(tabs.contrast(fg, bg), 4.5)
 
     def test_tabs_take_priority_at_eight_tabs_in_requested_sizes(self):
         desired = [14, 16, 12, 20, 18, 10, 24, 23]
