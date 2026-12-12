@@ -79,12 +79,17 @@ class CliTests(unittest.TestCase):
         self.assertEqual((state['label'], state['category']), ('?ENV', 'LAB'))
 
     def test_namespace_must_be_text_if_present(self):
-        for value in ('null', '42', 'false', '[private-marker]', '{token: private-marker}', '2026-01-01'):
+        for value in ('null', '42', 'false', '[private-marker]', '{token: private-marker}',
+                      '2026-01-01', r'"private-marker\tend"'):
             with self.subTest(namespace=value):
                 self.active.write_text(self.doc.replace('namespace: app', 'namespace: ' + value))
                 self.check_error('invalid-namespace', 'prod:demo')
-        self.active.write_text(self.doc.replace(', namespace: app', ''))
-        self.assertEqual(self.helper_output('--state', '--with-category'), 'DEV\ta3be8c\tprod:demo\nLAB\t\n')
+        for field in ('', ', namespace: ""'):
+            with self.subTest(field=field):
+                self.active.write_text(self.doc.replace(', namespace: app', field))
+                state = json.loads(self.helper_output('--json'))
+                self.assertEqual((state['reason'], state['namespace']), ('directory', ''))
+                self.assertEqual(self.helper_output('--state', '--with-category'), 'DEV\ta3be8c\tprod:demo\nLAB\t\n')
 
     def test_source_errors_do_not_disclose_connection_details(self):
         duplicate = self.source.with_name('copy.yaml')
