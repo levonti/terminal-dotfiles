@@ -97,6 +97,8 @@ The tab bar uses a flat layout with gaps, a high-contrast active tab, numbers, a
 
 Tab titles retain the directory while a program runs (for example, `project htop`) and include the host and command reported by the server over SSH. Kubie tabs give the environment badge and cluster category priority when space runs short. Starship separates context from the input line and shows Git status counters. [Appearance and prompt options (Russian)](docs/appearance.md) · [Kitty tab settings (Russian)](docs/kitty-tabs.md).
 
+Local Bash and Zsh keep command lines out of Kitty metadata. Tabs show the foreground executable name when the OS can identify it. Builtins and very short commands may show only the directory or Kubie labels. After updating, reload Kitty and open a new tab to pick up the new shell integration settings. Shell history and scrollback still contain typed input.
+
 ### Kitty network panel
 
 On Ubuntu 24.04, the panel shows local inbound and outbound traffic even with one tab. Install the latest stable Kitty from the official installer. The Ubuntu 24.04 `apt` package (Kitty 0.32.2) lacks the API the panel uses. If you already linked `kitty.conf` and `tab_bar.py` with Stow, updating the clone is enough to update those files. [Linux installation and desktop launcher (Russian)](docs/linux-install.md#3-zoxide-fzf-starship-и-kitty).

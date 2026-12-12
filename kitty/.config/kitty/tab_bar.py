@@ -307,9 +307,27 @@ def kubie_label(window):
     return plain_title(state["context"]) if state else ""
 
 
-def local_program(window):
-    argv = window.child.foreground_cmdline
-    executable = Path(argv[0]).name.lstrip("-") if argv else ""
+def process_executable(pid):
+    # argv[0] can be an argument to exec -a or a rewritten process title.
+    # Ask the kernel for the executable, without reading argv or the environment.
+    if not pid:
+        return ""
+    try:
+        if sys.platform == "darwin":
+            path = c.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+            if c.CDLL(None).proc_pidpath(pid, path, len(path)) > 0:
+                return os.fsdecode(path.value)
+        elif sys.platform == "linux":
+            return os.readlink(f"/proc/{pid}/exe")
+    except (OSError, AttributeError):
+        pass  # Process exited, access denied or API unavailable.
+    return ""
+
+
+def local_program(pid):
+    executable = os.path.basename(process_executable(pid))
+    if not executable.isprintable():
+        return ""
     return "" if executable in ("bash", "zsh", "fish", "sh", "dash", "login", "kitten", "kitty", "kubie", "starship") else executable
 
 
@@ -411,6 +429,25 @@ def kubernetes_title(state, formatter):
     return f"{badge} {category} {title}" if category in KUBE_CATEGORIES else f"{badge} {title}"
 
 
+def on_set_user_var(boss, window, data):
+    # A user variable alone does not redraw fade. PS0 and preexec run before
+    # exec, so look up the foreground PID a little later. Coalesce fast commands.
+    if data.get("key") != "terminal_dotfiles_state" or window.child_is_remote:
+        return
+    from kitty.fast_data_types import add_timer, remove_timer
+
+    def refresh(timer_id):
+        window._dotfiles_title_timer = None
+        manager = boss.os_window_map.get(window.os_window_id)
+        if manager is not None:
+            manager.update_tab_bar_data()
+            manager.mark_tab_bar_dirty()
+
+    if (pending := getattr(window, "_dotfiles_title_timer", None)) is not None:
+        remove_timer(pending)
+    window._dotfiles_title_timer = add_timer(refresh, 0.12, False)
+
+
 def draw_title(data):
     from kitty.fast_data_types import get_boss
     tab = get_boss().tab_for_id(data["tab_id"])
@@ -418,10 +455,11 @@ def draw_title(data):
     if tab and tab.name:
         return plain_title(tab.name)
     window = tab.active_window if tab else None
-    title = plain_title(data["title"])
     if window is None:
-        return compact_title(title)
-    key = (title, window.at_prompt, getattr(window.child, "pid_for_cwd", None),
+        return "shell"
+    title = plain_title(data["title"]) if window.child_is_remote else ""
+    pid = getattr(window.child, "pid_for_cwd", None)
+    key = (window.child_is_remote, title, window.at_prompt, pid,
            window.user_vars.get("terminal_dotfiles_state", ""))
     now = monotonic()
     cached = getattr(window, "_dotfiles_title_cache", None)
@@ -429,7 +467,7 @@ def draw_title(data):
     # repeating process/cwd lookups within one frame; expire state promptly.
     if cached is None or len(cached) != 4 or cached[0] != key or now - cached[1] >= 0.1:
         state = shell_state(window)
-        cached = window._dotfiles_title_cache = key, now, state, window_title(window, title, state)
+        cached = window._dotfiles_title_cache = key, now, state, window_title(window, title, state, pid)
     _, _, state, detail = cached
     context = kubernetes_title(state, data.get("fmt"))
     title = " ".join(part for part in (context, detail) if part)
@@ -448,40 +486,18 @@ def draw_title(data):
     return title
 
 
-def window_title(window, title, state):
+def window_title(window, title, state, pid):
     if window.child_is_remote:
         return remote_title(window, title)
     _remote_locations.pop(window.id, None)
     cwd = state["cwd"] if state else window.get_cwd_of_child() or ""
     directory = "~" if cwd == str(Path.home()) else compact_title(cwd) if cwd else ""
-    if state:
-        if state["context"]:
-            directory = ""
-        command = command_name(state["command"]) if state["phase"] == "running" else ""
-        # Bash PS0 can have an older history entry when HISTIGNORE/ignorespace
-        # excludes a command. Prefer a real foreground application once started.
-        if state["phase"] == "running" and not window.at_prompt:
-            command = local_program(window) or command
-        # Bash 3.2 has no PS0 hook. Keep a real foreground application visible,
-        # while a waiting Kubie supervisor is never mistaken for that app.
-        if not command and not window.at_prompt:
-            command = local_program(window)
-        return " ".join(part for part in (directory, command) if part)
-    command = ""
-    # OSC 2 can arrive just before OSC 133 marks command execution. A non-path
-    # title already names that command, even while at_prompt still says True.
-    if not window.at_prompt or not title.startswith(("/", "~", "…/")):
-        executable = local_program(window)
-        if executable:
-            command = executable
-        elif not title.startswith(("/", "~", "…/")):
-            command = command_name(title)
-            if command in ("kubie", "starship"):
-                command = ""
-    identity = directory
-    if not identity:
-        return compact_title(title)
-    return f"{identity} {command}" if command else identity
+    # Local titles and legacy snapshots may contain a whole command line.
+    # Foreground lookup also works in Bash 3.2, which has no PS0 hook.
+    command = local_program(pid)
+    if state and state["context"]:
+        return command
+    return " ".join(part for part in (directory, command) if part) or "shell"
 
 
 def fit_kubernetes_title(title, width, state, command):
