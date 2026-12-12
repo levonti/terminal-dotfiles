@@ -4,18 +4,25 @@ Kubie открывает отдельную сессию с временным k
 
 ## Установка
 
-Нужны Kubie, Starship, GNU Stow и uv. На macOS Kubie устанавливается через Homebrew; на Linux используйте проверенный бинарник из официального релиза. Затем из корня репозитория:
+Начните с [установки общих настроек](../README.ru.md#установка-с-чистого-устройства) или [обновления](../README.ru.md#обновление-и-откат). Для обеих оболочек нужны две ссылки из пакета `zsh` в `~/.config/terminal-dotfiles/` — `kube-environment` и `kube_environment.py`. Пакет `bash` сам их не устанавливает.
+
+Для индикатора нужны Kubie и Starship, для установки окружения — uv. На macOS Kubie доступен через Homebrew, на Linux используйте проверенный бинарный файл из официального релиза. Выполните из корня клона
 
 ```sh
-sh scripts/install.sh --check
-sh scripts/install.sh --migrate
-sh scripts/setup-kube-environment.sh
+sh scripts/setup-kube-environment.sh &&
+  sh scripts/setup-kube-environment.sh --check &&
+  sh scripts/doctor.sh
+```
+
+Установщик создаёт окружение Python 3.10+ через `uv venv` и устанавливает PyYAML 6.0.3. Повторный запуск использует исправное окружение. Для загрузки зависимости может понадобиться сеть. Проверка `--check` и определение окружения работают локально. При отсутствии интерпретатора помощник ничего не выводит. Если индикатор пропал, сначала проверьте обе ссылки и строку `Kubie runtime` в выводе `doctor.sh`.
+
+Скопируйте недостающие образцы. Уже существующие файлы сравните с образцами и дополните вручную. После этого откройте новую вкладку и войдите в Kubie.
+
+```sh
 mkdir -p ~/.kube ~/.config/terminal-dotfiles
 cp -n examples/kubie.yaml.example ~/.kube/kubie.yaml
 cp -n examples/kube-environments.yaml.example ~/.config/terminal-dotfiles/kube-environments.yaml
 ```
-
-Существующие локальные настройки сохраните и дополните вручную. Bash использует тот же установленный helper; дополнительно выполните `sh scripts/install-bash.sh`. Откройте новую вкладку и новую сессию Kubie. Runtime создаётся через `uv venv` и содержит PyYAML 6.0.3. Сеть нужна при установке зависимости; вычисление окружения работает без сети. Без установленного runtime Kubernetes-индикатор скрыт.
 
 ## Структура каталогов
 
@@ -89,6 +96,26 @@ context_labels:
 
 Вне Kubie, при пустом `KUBECONFIG` или его несовпадении с заданным `KUBIE_KUBECONFIG` помощник ничего не выводит, в том числе с `--json`. Starship и Kitty убирают метки.
 
-При собственном `STARSHIP_CONFIG` перенесите секцию `[env_var.kube_environment]` и `${env_var.kube_environment}` в формат prompt. Если конфигурация уже содержит `[custom.kube_environment]`, замените эту секцию и ссылку на неё в `format`. Откройте новую сессию оболочки, чтобы подключить обработчик, который передаёт метку Starship.
+Поле `source`, имена контекстов и namespace могут содержать личные данные. Не публикуйте вывод целиком.
+
+## Локальный конфиг Starship
+
+В [общем файле](../starship/.config/starship.toml) всё подключено. Если вы задали `STARSHIP_CONFIG`, укажите его через `export` в `~/.zshrc.local` или `~/.bashrc.local` до запуска Starship. Сохраните остальные модули в своём верхнеуровневом `format`. Замените `${custom.kube_environment}` на `${env_var.kube_environment}`, а секцию `[custom.kube_environment]` — на секцию ниже. Если метки ещё нет, вставьте её перед `$directory`. Минимальный пример для отдельного файла
+
+```toml
+format = '${env_var.kube_environment}$directory$character'
+
+[env_var.kube_environment]
+variable = 'TERMINAL_DOTFILES_KUBE_PROMPT'
+format = '([󱃾](#a2adbd) $env_value [│](#626f82) )'
+```
+
+Проверить именно формат можно вне Kubie с подставным значением на один запуск. Должна появиться метка `[TEST] LAB demo / app`.
+
+```sh
+TERMINAL_DOTFILES_KUBE_PROMPT='[TEST] LAB demo / app' starship prompt
+```
+
+В обычной работе переменную задаёт и очищает оболочка. Откройте новую сессию для загрузки обработчиков. Если тестовая метка видна, а в Kubie метки нет, проверьте окружение помощника и `--json` в активной сессии.
 
 Проверяйте две параллельные сессии, смену namespace, выход и повторный вход. Локальные тесты используют временные kubeconfig и не обращаются к кластеру. Документация [Kubie](https://github.com/kubie-org/kubie) и [модуля `env_var` в Starship](https://starship.rs/config/#environment-variable).

@@ -16,7 +16,7 @@ sudo add-apt-repository -y universe
 
 ```sh
 sudo apt update
-sudo apt install git curl ca-certificates zsh stow zsh-autosuggestions zsh-syntax-highlighting fontconfig
+sudo apt install git curl ca-certificates perl bash zsh stow zsh-autosuggestions zsh-syntax-highlighting fontconfig
 ```
 
 ## 2. Шрифт MesloLGS NF
@@ -82,4 +82,4 @@ stow --version
 chsh -s "$(command -v zsh)"
 ```
 
-После нового входа откройте Kitty из меню приложений, выполните `echo "$SHELL"`, `type z`, `type zi` и проверьте prompt. Запустите `bash`: метка должна смениться на `bash`, а `z` и `zi` должны остаться доступными. Выйдите из Bash командой `exit`. Если на устройстве нет `sudo`, выполняйте привилегированные команды от root по правилам этой системы.
+После нового входа откройте Kitty из меню приложений, выполните `echo "$SHELL"`, `type z`, `type zi` и проверьте prompt. Запустите `bash` и убедитесь, что метка сменилась на `bash`, а `z` и `zi` остались доступны. Выйдите из Bash командой `exit`. Из корня клона запустите `sh scripts/doctor.sh` и проверьте [локальные настройки](local-overrides.md#проверка-после-обновления). При следующем [обновлении](../README.ru.md#обновление-и-откат) сохраните SHA для отката. Если на устройстве нет `sudo`, выполняйте привилегированные команды от root по правилам этой системы.
