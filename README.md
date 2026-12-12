@@ -2,7 +2,9 @@
 
 **English** · [Русский](README.ru.md)
 
-[Clean install](#install-on-a-clean-system) · [Ubuntu migration](#migrate-an-existing-ubuntu-2404-setup) · [Kitty network panel](#kitty-network-panel) · [Local overrides](#local-overrides)
+[Clean install](#install-on-a-clean-system) · [Update and rollback](#update-and-rollback) · [Ubuntu migration](#migrate-an-existing-ubuntu-2404-setup) · [Kitty network panel](#kitty-network-panel) · [Local overrides](#local-overrides)
+
+[Task list](TODO.md) · [Assessment](docs/assessment.md) · [Verified versions](docs/versions.md) · [CI](docs/ci.md)
 
 Shared configuration for Kitty, Zsh, Bash, Starship, and zoxide on macOS, Ubuntu 24.04 with GNOME or KDE Plasma, and Debian 13 with KDE Plasma. The setup gives you the same prompt, colors, font, and terminal shortcuts across machines.
 
@@ -10,7 +12,8 @@ Shared configuration for Kitty, Zsh, Bash, Starship, and zoxide on macOS, Ubuntu
 
 | Stow package | Path in your home directory | Purpose |
 | --- | --- | --- |
-| `zsh` | `~/.zshrc`, `~/.config/terminal-dotfiles/ssh.zsh` | Completion, zoxide, Starship, SSH compatibility, and two optional local override files |
+| `zsh` | `~/.zshrc`, `~/.config/terminal-dotfiles/ssh.zsh` | Completion, zoxide, Starship and SSH compatibility |
+| `zsh` | `~/.config/terminal-dotfiles/kube-environment`, `~/.config/terminal-dotfiles/kube_environment.py` | Kubernetes launcher and resolver shared by Zsh and Bash |
 | `bash` | `~/.bashrc` | Starship, zoxide, and SSH compatibility in interactive Bash, with private settings in `~/.bashrc.local` |
 | `kitty` | `~/.config/kitty/kitty.conf`, `~/.config/kitty/tab_bar.py` | Appearance, tabs, windows, and `Command`/`Super` shortcuts |
 | `starship` | `~/.config/starship.toml` | Shared prompt |
@@ -26,12 +29,19 @@ Follow the guide for your platform to install Git, GNU Stow, Kitty, Starship, zo
 Run these commands on the same machine after installing the prerequisites.
 
 ```sh
-mkdir -p "$HOME/work/github.com/levonti"
-git clone https://github.com/levonti/terminal-dotfiles.git "$HOME/work/github.com/levonti/terminal-dotfiles"
-cd "$HOME/work/github.com/levonti/terminal-dotfiles"
+mkdir -p "$HOME/work/github.com/levonti" &&
+  git clone https://github.com/levonti/terminal-dotfiles.git "$HOME/work/github.com/levonti/terminal-dotfiles" &&
+  cd "$HOME/work/github.com/levonti/terminal-dotfiles"
+```
+
+From the root of the clone, add the tools from the guide to the current shell's `PATH`, install the links and check them.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
 stow --no-folding --simulate --verbose --target="$HOME" zsh kitty starship &&
   stow --no-folding --target="$HOME" zsh kitty starship &&
-  sh scripts/install-bash.sh
+  sh scripts/install-bash.sh &&
+  sh scripts/doctor.sh
 ```
 
 Stow creates seven symlinks on a clean system, including two Kubernetes helper files. The Bash installer adds the eighth. To migrate existing configuration files on Ubuntu 24.04, use the [migration instructions](#migrate-an-existing-ubuntu-2404-setup).
@@ -49,11 +59,14 @@ Run `sh scripts/doctor.sh` from the checkout that supplies your links. It checks
 
 For the optional Kubie runtime, `sh scripts/setup-kube-environment.sh --check` checks Python 3.10+ and PyYAML 6.0.3 offline. Omit `--check` to install or repair it with uv. Reruns reuse a healthy environment. The installer validates a replacement before switching and saves the old environment under `~/.local/share/terminal-dotfiles/.kube-env.*/previous`. It refuses to replace a symlink or a directory that is not a uv environment.
 
-### Update settings
+## Update and rollback
 
-In your clone, switch to `main` with `git switch main` if needed. With `main` tracking `origin/main`, run `git pull`. On Ubuntu, press `Ctrl+Shift+F5` in Kitty to reload the configuration.
+1. In the clone supplying the links, run `git status --short --branch`. Start on a clean `main`. Save the revision with `previous=$(git rev-parse HEAD)`, record the value of `"$previous"` and back up your [local overrides](docs/local-overrides.md) outside the clone. Keep the current shell open.
+2. Run `git fetch origin main` and review `git diff --name-status HEAD origin/main`. Existing links pick up changes immediately when you run `git merge --ff-only origin/main`. Stop on conflicts or divergence.
+3. Run `sh scripts/install.sh --check`. Review any proposed backups before running `sh scripts/install.sh --migrate` for missing links or a stale `.zshrc.zwc`. Run `sh scripts/install-bash.sh` separately for Bash. If you use Kubie, check its runtime as described above.
+4. Reload Kitty with `Ctrl+Shift+F5` on Linux or `Ctrl+Command+,` on macOS. Open a new tab and re-enter Kubie if needed. Existing shells can retain old hooks. Run `sh scripts/doctor.sh` from the clone and [check your overrides](docs/local-overrides.md#проверка-после-обновления).
 
-Existing Stow symlinks pick up changes to linked files. Run Stow again when the repository adds files or packages.
+**Rollback.** In the same shell and a clean clone, verify which links the update added before running `git switch --detach "$previous"`. Check the links against that revision's file list. Remove only verified links added by the update and restore any displaced originals from that run's backup to vacant paths. Git leaves private files and the Kubie runtime untouched. Recheck the installation and reload Kitty. Use `git switch main` to return to the updated version and repeat steps 3–4. [Restoring a migration (Russian)](docs/local-overrides.md#откат-миграции).
 
 ## Migrate an existing Ubuntu 24.04 setup
 
@@ -93,13 +106,15 @@ Bash uses the shared left prompt, including the shell label. Displaying Starship
 
 The shared `.zshrc` adds the standard user and Homebrew binary directories to `PATH`. It then sources `~/.zshrc.local` before initializing tools and `~/.zshrc.local.post` after the main settings. The shared `.bashrc` sources `~/.bashrc.local` before initializing zoxide and Starship. Kitty loads the optional `~/.config/kitty/kitty.local.conf` at the end of its config. Set `STARSHIP_CONFIG` to use a complete local Starship config. [Local overrides guide (Russian)](docs/local-overrides.md).
 
-## Kubernetes in Zsh
+## Kubernetes in Zsh and Bash
 
-Optional Kubie keeps Kubernetes contexts and namespaces separate across tabs and reads individual kubeconfigs from `~/.kube/configs/`. Select a context in each tab with `kubie ctx`. The menu preserves the original context names.
+Optional Kubie keeps Kubernetes contexts and namespaces separate across tabs. The sample configuration reads individual kubeconfigs from `~/.kube/configs/`. Select a context with `kubie ctx` and a namespace with `kubie ns`. The menu preserves the original context names.
 
 Within a Kubie session, Starship and Kitty show a colored environment badge, a separate cluster category (LAB, LOCAL, CORP or PUBLIC), and `context / namespace`. The resolver gets the category from the original kubeconfig directory and supports exact overrides for the environment. An optional display label can shorten the exact context name. Install the optional runtime with `sh scripts/setup-kube-environment.sh`. [Setup and diagnostics (Russian)](docs/kubie.md).
 
 Zsh and Bash resolve the labels once per prompt, even when both Starship and Kitty are active. Changes to the context, namespace or environment settings appear at the next prompt. Outside Kubie the shell skips the helper.
+
+With a custom `STARSHIP_CONFIG`, copy `[env_var.kube_environment]` from the [shared TOML](starship/.config/starship.toml) and include `${env_var.kube_environment}` in the top-level `format`. Replace the old `[custom.kube_environment]` module and its reference. The shell exports `TERMINAL_DOTFILES_KUBE_PROMPT`. [Example (Russian)](docs/kubie.md#локальный-конфиг-starship).
 
 If the active kubeconfig is unreadable or the environment cannot be verified, both show `?ENV`. Run `~/.config/terminal-dotfiles/kube-environment --json` in that session to check `reason`. The badges disappear when you leave Kubie or point `KUBECONFIG` at a different file.
 
@@ -147,6 +162,6 @@ Keep private configs, shell history, the zoxide database, keys, and tokens outsi
 
 ## Compatibility and testing
 
-The version list records the verified macOS setup and the versions used in the clean-install guides. The target Linux distributions still need on-device validation. GNOME and KDE may capture global `Super` shortcuts before Kitty receives them. See the platform guides for the corresponding desktop settings. [Versions (Russian)](docs/versions.md) · [Kitty shortcuts (Russian)](docs/keybindings.md).
+The [version list](docs/versions.md) separates the 2026-12-12 checks on macOS 27.2 arm64 from CI and the versions in the install guides. CI does not exercise a Kitty window, desktop shortcuts or a live SSH server. GNOME and KDE may intercept global `Super` shortcuts. See the [Kitty shortcuts](docs/keybindings.md) and platform guides.
 
 The [CI guide (Russian)](docs/ci.md) explains how to run the full suite locally. CI covers Ubuntu 24.04, macOS 15 with both system and Homebrew Bash, and Debian 13 in a container. Skipped tests fail CI.
