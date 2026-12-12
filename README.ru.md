@@ -82,6 +82,7 @@ sh scripts/install.sh --migrate
 
 Опциональный Kubie изолирует контекст и namespace между вкладками. Starship и Kitty показывают цветную метку окружения и отдельную категорию (LAB, LOCAL, CORP или PUBLIC). Общий resolver определяет категорию по каталогу исходного kubeconfig, а для окружения также учитывает точные исключения. Имена контекстов произвольны. Требуется отдельная установка runtime через `sh scripts/setup-kube-environment.sh`. [Установка и диагностика](docs/kubie.md).
 
+Если активный kubeconfig не читается или окружение не удалось подтвердить, Starship и Kitty показывают `?ENV`. Выполните `~/.config/terminal-dotfiles/kube-environment --json` в этой сессии и проверьте поле `reason`. При выходе из Kubie или переключении `KUBECONFIG` на другой файл метки исчезают.
 
 ## Вкладки Kitty
 

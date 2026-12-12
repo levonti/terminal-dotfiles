@@ -49,19 +49,34 @@ def stable_user_config(user):
 
 def resolve(home, active, settings=None):
     home = Path(home)
-    result = dict(environment='?ENV', label='?ENV', color='c1a7d5', category='?CAT', reason='unmapped')
+    result = dict(environment='?ENV', label='?ENV', color='c1a7d5', category='?CAT',
+                  context='', namespace='', reason='unmapped')
     def expand(value):
         return str(home / value[2:]) if value.startswith('~/') else value
     try:
+        # Never copy arbitrary YAML values into diagnostics or terminal metadata.
+        current = read(active)
+        name = current.get('current-context', '')
+        if not isinstance(name, str) or not name.isprintable():
+            raise ValueError('invalid context name')
+        selected = [c['context'] for c in current.get('contexts', []) if c['name'] == name]
+        if not name.strip() or not selected:
+            result['reason'] = 'missing-context'
+            return result
+        if len(selected) != 1:
+            raise ValueError('duplicate active context')
+        context = selected[0]
+        namespace = context.get('namespace', '')
+        result['context'] = name
+        if not isinstance(namespace, str) or not namespace.isprintable():
+            result['reason'] = 'invalid-namespace'
+            return result
+        result['namespace'] = namespace
         policy_path = home / '.config/terminal-dotfiles/kube-environments.yaml'
         policy = read(policy_path) if policy_path.exists() else {}
         profiles = policy.get('environments', DEFAULTS)
         aliases = policy.get('directory_aliases', {})
         root = Path(expand(policy.get('root', '~/.kube/configs'))).resolve()
-        current = read(active)
-        name = current.get('current-context', '')
-        context = next(c['context'] for c in current['contexts'] if c['name'] == name)
-        result.update(context=name, namespace=context.get('namespace', ''))
         config_path = Path(settings or home / '.kube/kubie.yaml')
         config = read(config_path) if config_path.exists() else {}
         patterns = config.get('configs', {}).get('include', [
@@ -103,6 +118,10 @@ def resolve(home, active, settings=None):
             result['reason'] = 'conflicting-overrides'
             return result
         env = overrides[0] if overrides else aliases.get(parts[-2], parts[-2]) if len(parts) == depth else None
+        if env is None:
+            return result
+        if not isinstance(env, str) or not env.isprintable():
+            raise ValueError('invalid environment')
         profile = profiles.get(env)
         if not profile:
             return result
@@ -115,7 +134,8 @@ def resolve(home, active, settings=None):
             result['context_label'] = short_name.strip()
         result.update(environment=env, label=label, color=color,
                       reason='override' if overrides else 'directory')
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration, yaml.YAMLError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration,
+            OverflowError, RecursionError, yaml.YAMLError):
         result['reason'] = 'invalid-configuration'
     return result
 
@@ -127,21 +147,21 @@ def main():
     if not active or active != os.environ.get('KUBIE_KUBECONFIG', active):
         return
     state = resolve(Path.home(), active)
-    # Only printable text is ever sent to terminal consumers.
-    context = ''.join(c for c in state.get('context_label', state.get('context', '')) if c.isprintable())
-    namespace = ''.join(c for c in state.get('namespace', '') if c.isprintable())
-    suffix = ' / ' + namespace if namespace else ''
     if '--json' in sys.argv:
         print(json.dumps(state))
-    elif '--state' in sys.argv:
+        return
+    context = state.get('context_label', state['context'])
+    namespace = state['namespace']
+    suffix = ' / ' + namespace if namespace else ''
+    if '--state' in sys.argv:
         print(state['label'] + '\t' + state['color'] + '\t' + context + suffix)
         if '--with-category' in sys.argv:
             print(state['category'] + '\t' + namespace)
-    elif context:
+    else:
         rgb = ';'.join(str(int(state['color'][i:i+2], 16)) for i in (0, 2, 4))
         badge = f'\033[1;38;2;23;27;36;48;2;{rgb}m[{state["label"]}]\033[0m'
         detail = f'\033[38;2;162;173;189m{suffix}\033[0m' if suffix else ''
-        print(f'{badge} {state["category"]} {context}{detail}', end='')
+        print(f'{badge} {state["category"]} {context}{detail}'.rstrip(), end='')
 
 
 if __name__ == '__main__':

@@ -134,7 +134,14 @@ class RealKubieCycleTests(unittest.TestCase):
                 self.assertNotIn("kubie", actual)
                 if prompt_label is not None:
                     self.assertIn(prompt_label, tab_bar.plain_title(prompt_output))
-                    self.assertIn("\x1b[1;38;2;23;27;36;48;2;237;135;150m[PROD]\x1b[0m", prompt_output)
+                    if prompt_label.startswith("[?ENV]"):
+                        self.assertIn("\x1b[1;38;2;23;27;36;48;2;193;167;213m[?ENV]\x1b[0m", prompt_output)
+                        self.assertNotIn("[PROD]", prompt_output)
+                    else:
+                        self.assertIn("\x1b[1;38;2;23;27;36;48;2;237;135;150m[PROD]\x1b[0m", prompt_output)
+                elif prompt_output is not None:
+                    self.assertNotIn("[PROD]", prompt_output)
+                    self.assertNotIn("[?ENV]", prompt_output)
                 self.assertFalse(api_guard.exists(), "The isolated cycle attempted kubectl/API access")
 
             try:
@@ -150,6 +157,17 @@ class RealKubieCycleTests(unittest.TestCase):
                     render("PROD LAB core01 / app", wait_for("prompt"), prompt_label="[PROD] LAB core01 / app")
                     os.write(fd, b"kubie ns changed\n")
                     render("PROD LAB core01 / changed", wait_for("prompt"), prompt_label="[PROD] LAB core01 / changed")
+                    if iteration == 1:
+                        # Change only the nested shell's pointers, never Kubie's own temporary file.
+                        active = fixture / "active.yaml"
+                        active.write_text(source.read_text().replace("namespace: app", "namespace: null"))
+                        os.write(fd, b'export KUBIE_KUBECONFIG="$HOME/active.yaml"\n')
+                        render("project", wait_for("prompt"))
+                        os.write(fd, b'export KUBECONFIG="$KUBIE_KUBECONFIG"\n')
+                        render("?ENV ?CAT prod:fixture", wait_for("prompt"), prompt_label="[?ENV] ?CAT prod:fixture")
+                        active.write_text("contexts: [\n")
+                        os.write(fd, b"\n")
+                        render("?ENV ?CAT", wait_for("prompt"), prompt_label="[?ENV] ?CAT")
                     os.write(fd, b"exit\n")
                     render("project", wait_for("prompt"))
                     if iteration == 0:

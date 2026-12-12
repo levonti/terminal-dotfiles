@@ -412,9 +412,13 @@ KUBE_CATEGORIES = ("LAB", "LOCAL", "CORP", "PUBLIC", "?CAT")
 
 
 def kubernetes_title(state, formatter):
-    if not state or not (title := plain_title(state["context"])):
+    if not state:
         return ""
+    title = plain_title(state["context"])
     environment = state.get("kube_env")
+    # A broken active kubeconfig can have a warning badge but no context.
+    if not title and environment != "?ENV":
+        return ""
     color = state.get("kube_color", KUBE_BADGE_COLORS.get(environment) if isinstance(environment, str) else None)
     if not isinstance(environment, str) or not re.fullmatch(r"[A-Z0-9?_-]{1,12}", environment) or not isinstance(color, str) or not re.fullmatch(r"[0-9a-fA-F]{6}", color):
         return accent_kubernetes_icon(title, formatter, state["context"])
@@ -426,7 +430,8 @@ def kubernetes_title(state, formatter):
     if formatter:
         background = getattr(formatter.bg, "_" + color)
         badge = f"{background}{formatter.fg._171b24}\x1b[1m{badge}\x1b[22m{formatter.bg.tab}{formatter.fg.tab}"
-    return f"{badge} {category} {title}" if category in KUBE_CATEGORIES else f"{badge} {title}"
+    prefix = f"{badge} {category}" if category in KUBE_CATEGORIES else badge
+    return f"{prefix} {title}" if title else prefix
 
 
 def on_set_user_var(boss, window, data):
@@ -495,7 +500,7 @@ def window_title(window, title, state, pid):
     # Local titles and legacy snapshots may contain a whole command line.
     # Foreground lookup also works in Bash 3.2, which has no PS0 hook.
     command = local_program(pid)
-    if state and state["context"]:
+    if state and (state["context"] or state.get("kube_env") == "?ENV"):
         return command
     return " ".join(part for part in (directory, command) if part) or "shell"
 
@@ -508,8 +513,8 @@ def fit_kubernetes_title(title, width, state, command):
         return None
     context = plain_title(state["context"])
     command_suffix = f" {command}" if command else ""
-    tail = f" {category} {context}{command_suffix}"
-    if not context or not title.endswith(tail):
+    tail = f" {category}" + (f" {context}" if context else "") + command_suffix
+    if not title.endswith(tail):
         return None
 
     def cells(value):
@@ -523,6 +528,8 @@ def fit_kubernetes_title(title, width, state, command):
     prefix = f"{badge} {category}"
     if cells(prefix) > width:
         return badge
+    if not context:
+        return prefix
 
     namespace = state.get("kube_namespace")
     suffix = f" / {namespace.rstrip()}" if isinstance(namespace, str) and namespace else ""

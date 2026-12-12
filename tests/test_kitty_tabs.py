@@ -172,6 +172,20 @@ class TitleTests(unittest.TestCase):
                 self.assertEqual(self.render("~", context="core01", kube_env=environment,
                                              kube_category="PUBLIC", limit=15), "core01")
 
+    def test_empty_context_warning_in_fade_and_custom_titles(self):
+        fast = ModuleType("kitty.fast_data_types")
+        fast.wcswidth = len
+        api = ModuleType("kitty.tab_bar")
+        api.truncate_line = self.fail
+        state = dict(context="", kube_env="?ENV", kube_category="?CAT")
+        with patch.dict(sys.modules, {"kitty.fast_data_types": fast, "kitty.tab_bar": api}):
+            self.assertEqual(self.render("~", **state, limit=8), "?ENV")
+            self.assertEqual(self.render("~", **state, limit=13), "?ENV ?CAT")
+            title = " 3 " + self.render("~", **state, at_prompt=False, executable="/bin/htop")
+            self.assertEqual(title, " 3 ?ENV ?CAT htop")
+            self.assertEqual(tabs.fit_kubernetes_title(title, 12, state, "htop"), " 3 ?ENV ?CAT")
+            self.assertEqual(tabs.fit_kubernetes_title(title, 7, state, "htop"), " 3 ?ENV")
+
     def test_narrow_kubie_title_keeps_complete_badges_before_cluster_and_namespace(self):
         fast = ModuleType("kitty.fast_data_types")
         fast.wcswidth = len
@@ -380,7 +394,7 @@ class LayoutTests(unittest.TestCase):
 
 class ShellMetadataTests(unittest.TestCase):
     def run_hook(self, shell, active="1", failing=False, array=False, context=None, quoted_directory=False,
-                 custom_kubeconfig=False, kubie_available=True):
+                 custom_kubeconfig=False, kubie_available=True, broken=False):
         # Exercise the complete registration block without loading private rc files.
         block = hook_block(shell)
         with TemporaryDirectory() as directory:
@@ -403,6 +417,8 @@ class ShellMetadataTests(unittest.TestCase):
             source = Path(directory) / '.kube/configs/lab/dev/fixture.yaml'
             source.parent.mkdir(parents=True)
             source.write_text(config.read_text())
+            if broken:
+                config.write_text("contexts: [\n")
             (Path(directory) / '.kube/kubie.yaml').write_text('configs:\n  include: ["~/.kube/configs/**/*.yaml"]\n')
             if failing or not kubie_available:
                 (Path(directory) / '.config/terminal-dotfiles/kube-environment').unlink()
@@ -445,6 +461,16 @@ class ShellMetadataTests(unittest.TestCase):
             state = json.loads(base64.b64decode(value))
             self.assertEqual(state["kube_env"], "DEV")
             self.assertEqual(state["context"], "prod:arbitrary / app")
+
+    def test_broken_active_config_publishes_warning_without_context(self):
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                output = self.run_hook(shell, broken=True)
+                value = re.search(r"SetUserVar=terminal_dotfiles_state=([^\a]+)\a", output)[1]
+                state = json.loads(base64.b64decode(value))
+                self.assertEqual(state["context"], "")
+                self.assertEqual(state["kube_namespace"], "")
+                self.assertEqual(tabs.kubernetes_title(state, None), "?ENV ?CAT")
 
     def test_outer_shell_and_failed_reads_clear_stale_context(self):
         for shell in SHELLS:
