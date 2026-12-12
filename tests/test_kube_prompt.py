@@ -70,8 +70,21 @@ refresh() { for hook in "${precmd_functions[@]}"; do "$hook"; done; }
 render() { print -P -- "$PROMPT"; }
 """
         else:
-            (home / ".bashrc.local").write_text(user_hook + "starship_precmd_user_func=user_hook\n"
-                                                "PROMPT_COMMAND='((local_count += 1))'\n")
+            # Starship runs the user callback before the preserved PROMPT_COMMAND.
+            # Simulate a local hook switching kubeconfig immediately before rendering.
+            (home / ".bashrc.local").write_text(user_hook + r"""
+starship_precmd_user_func=user_hook
+select_config() {
+  ((local_count += 1))
+  if [[ $local_count == 2 ]]; then export KUBECONFIG="$KUBIE_KUBECONFIG"; fi
+}
+if (( BASH_VERSINFO[0] >= 5 )); then
+  PROMPT_COMMAND=(':' select_config)
+else
+  PROMPT_COMMAND=select_config
+fi
+export KUBECONFIG="$HOME/not-active-yet"
+""")
             args = [shell, "--noprofile", "--rcfile", ROOT / "bash/.bashrc", "-ic"]
             init = """render() { printf '%s' "$PS1"; }
 refresh() {

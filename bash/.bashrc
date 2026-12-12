@@ -42,10 +42,9 @@ fi
 if command -v starship >/dev/null 2>&1; then
   eval "$(starship init bash)"
   _terminal_dotfiles_refresh_kube_prompt() {
-    "${_terminal_dotfiles_previous_starship_precmd:-:}"
     # Starship renders PS1 inside its precmd, before the final Kitty marks.
     if declare -F _terminal_dotfiles_refresh_kube_state >/dev/null; then
-      _terminal_dotfiles_refresh_kube_state
+      _terminal_dotfiles_refresh_kube_state starship
       return
     fi
     local kube_prompt helper="$HOME/.config/terminal-dotfiles/kube-environment"
@@ -56,10 +55,22 @@ if command -v starship >/dev/null 2>&1; then
       unset TERMINAL_DOTFILES_KUBE_PROMPT
     fi
   }
+  # On reload, restore the user callback wrapped by the previous configuration.
+  if [[ ${starship_precmd_user_func-} == _terminal_dotfiles_refresh_kube_prompt ]]; then
+    starship_precmd_user_func=${_terminal_dotfiles_previous_starship_precmd:-:}
+  fi
+  # Starship runs the preserved PROMPT_COMMAND after the user callback and
+  # before rendering PS1. Include any array entries it left after starship_precmd.
   if declare -F starship_precmd >/dev/null &&
-     [[ ${starship_precmd_user_func-} != _terminal_dotfiles_refresh_kube_prompt ]]; then
-    _terminal_dotfiles_previous_starship_precmd=${starship_precmd_user_func-}
-    starship_precmd_user_func=_terminal_dotfiles_refresh_kube_prompt
+     [[ ${STARSHIP_PROMPT_COMMAND-} != *'_terminal_dotfiles_refresh_kube_prompt'* ]]; then
+    if [[ ${PROMPT_COMMAND[0]-} == starship_precmd ]] && (( ${#PROMPT_COMMAND[@]} > 1 )); then
+      for terminal_dotfiles_hook in "${PROMPT_COMMAND[@]:1}"; do
+        STARSHIP_PROMPT_COMMAND+=$'\n'"$terminal_dotfiles_hook"
+      done
+      unset terminal_dotfiles_hook
+      PROMPT_COMMAND=(starship_precmd)
+    fi
+    STARSHIP_PROMPT_COMMAND+=$'\n_terminal_dotfiles_refresh_kube_prompt'
   fi
 fi
 
@@ -94,7 +105,7 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
         IFS=$'\t' read -r _terminal_dotfiles_kube_category _terminal_dotfiles_kube_namespace
         IFS= read -r kube_prompt
       } <<< "$metadata"
-      if [[ -n $kube_prompt && ${starship_precmd_user_func-} == _terminal_dotfiles_refresh_kube_prompt ]]; then
+      if [[ -n $kube_prompt && ${1-} == starship ]]; then
         export TERMINAL_DOTFILES_KUBE_PROMPT="$kube_prompt"
       fi
     fi
@@ -102,7 +113,7 @@ if [[ -n ${KITTY_WINDOW_ID-} && -z ${SSH_TTY-}${SSH_CONNECTION-} ]]; then
   }
   _terminal_dotfiles_kubie_title() {
     local previous_status=$?
-    if [[ ${starship_precmd_user_func-} != _terminal_dotfiles_refresh_kube_prompt ]]; then
+    if [[ ${STARSHIP_PROMPT_COMMAND-} != *'_terminal_dotfiles_refresh_kube_prompt'* ]]; then
       _terminal_dotfiles_refresh_kube_state
     fi
     # Expand the exit status with the prompt, after all PROMPT_COMMAND hooks.
