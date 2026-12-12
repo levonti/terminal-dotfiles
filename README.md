@@ -90,6 +90,7 @@ Optional Kubie keeps Kubernetes contexts and namespaces separate across tabs and
 
 Within a Kubie session, Starship and Kitty show a colored environment badge, a separate cluster category (LAB, LOCAL, CORP or PUBLIC), and `context / namespace`. The resolver gets the category from the original kubeconfig directory and supports exact overrides for the environment. An optional display label can shorten the exact context name. Install the optional runtime with `sh scripts/setup-kube-environment.sh`. [Setup and diagnostics (Russian)](docs/kubie.md).
 
+If the active kubeconfig is unreadable or the environment cannot be verified, both show `?ENV`. Run `~/.config/terminal-dotfiles/kube-environment --json` in that session to check `reason`. The badges disappear when you leave Kubie or point `KUBECONFIG` at a different file.
 
 ## Kitty tabs
 
