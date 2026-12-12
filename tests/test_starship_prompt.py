@@ -6,11 +6,11 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from shells import BASH_SHELLS
 
 ROOT = Path(__file__).resolve().parents[1]
 STARSHIP = shutil.which('starship')
 GIT = shutil.which('git')
-BASH = shutil.which('bash')
 
 
 @unittest.skipUnless(STARSHIP and GIT, 'Starship prompt test requires starship and git')
@@ -62,19 +62,22 @@ class StarshipPromptTests(unittest.TestCase):
             git('switch', '-q', '--detach')
             self.assertIn('│  HEAD ?1', prompt(repo))
 
-    @unittest.skipUnless(BASH, 'Interactive Bash is required')
+    @unittest.skipUnless(BASH_SHELLS, 'Interactive Bash is required')
     def test_bash_refreshes_kubie_prompt_and_preserves_user_hook(self):
-        with TemporaryDirectory(prefix='starship-bash-prompt-') as directory:
-            home = Path(directory).resolve()
-            helper = home / '.config/terminal-dotfiles/kube-environment'
-            helper.parent.mkdir(parents=True)
-            helper.write_text("#!/bin/sh\nprintf '%s' 'fixture-kubie-context'\n")
-            helper.chmod(0o755)
-            (home / '.bashrc.local').write_text('user_hook() { ((hook_count += 1)); }\n'
-                                                'starship_precmd_user_func=user_hook\n')
-            env = dict(HOME=str(home), PATH=os.environ['PATH'], TERM='xterm-256color',
-                       LANG='en_US.UTF-8', STARSHIP_CONFIG=str(ROOT / 'starship/.config/starship.toml'))
-            result = subprocess.run([BASH, '--noprofile', '--rcfile', str(ROOT / 'bash/.bashrc'), '-ic', '''
+        for bash in BASH_SHELLS:
+            with self.subTest(bash=bash), TemporaryDirectory(prefix='starship-bash-prompt-') as directory:
+                self.check_bash(bash, Path(directory).resolve())
+
+    def check_bash(self, bash, home):
+        helper = home / '.config/terminal-dotfiles/kube-environment'
+        helper.parent.mkdir(parents=True)
+        helper.write_text("#!/bin/sh\nprintf '%s' 'fixture-kubie-context'\n")
+        helper.chmod(0o755)
+        (home / '.bashrc.local').write_text('user_hook() { ((hook_count += 1)); }\n'
+                                            'starship_precmd_user_func=user_hook\n')
+        env = dict(HOME=str(home), PATH=os.environ['PATH'], TERM='xterm-256color',
+                   LANG='en_US.UTF-8', STARSHIP_CONFIG=str(ROOT / 'starship/.config/starship.toml'))
+        result = subprocess.run([bash, '--noprofile', '--rcfile', str(ROOT / 'bash/.bashrc'), '-ic', '''
 export KUBIE_ACTIVE=1
 starship_precmd
 [[ $PS1 == *fixture-kubie-context* ]] || exit 1
@@ -82,4 +85,4 @@ unset KUBIE_ACTIVE
 starship_precmd
 [[ $PS1 != *fixture-kubie-context* && $hook_count == 2 ]]
 '''], cwd=home, env=env, timeout=10, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)

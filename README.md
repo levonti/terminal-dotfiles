@@ -148,3 +148,5 @@ Keep private configs, shell history, the zoxide database, keys, and tokens outsi
 ## Compatibility and testing
 
 The version list records the verified macOS setup and the versions used in the clean-install guides. The target Linux distributions still need on-device validation. GNOME and KDE may capture global `Super` shortcuts before Kitty receives them. See the platform guides for the corresponding desktop settings. [Versions (Russian)](docs/versions.md) · [Kitty shortcuts (Russian)](docs/keybindings.md).
+
+The [CI guide (Russian)](docs/ci.md) explains how to run the full suite locally. CI covers Ubuntu 24.04, macOS 15 with both system and Homebrew Bash, and Debian 13 in a container. Skipped tests fail CI.
