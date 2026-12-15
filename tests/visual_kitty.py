@@ -111,8 +111,7 @@ def main():
         subprocess.run([args.kitty.absolute(), "--config", home / ".config/kitty/kitty.conf",
                         "--directory", home, "--session", "-", "-o", "update_check_interval=0",
                         "-o", "macos_quit_when_last_window_closed=yes", "-o", "remember_window_size=no",
-                        "-o", f"tab_bar_style={args.style}", "-o",
-                        "tab_bar_min_tabs=1" if args.style == "custom" else "tab_bar_min_tabs=2"],
+                        "-o", f"tab_bar_style={args.style}"],
                        input=session + "\n", text=True, check=True, env=env, cwd=home)
 
 

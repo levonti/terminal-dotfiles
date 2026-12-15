@@ -321,6 +321,37 @@ class LayoutTests(unittest.TestCase):
                                     tab_bg=lambda _: 0, tab_fg=lambda _: 0, default_bg=0)
         return Screen, modules, fast, draw_data
 
+    def test_new_tab_button(self):
+        config = (ROOT / "kitty/.config/kitty/kitty.conf").read_text().splitlines()
+        self.assertIn("tab_bar_min_tabs 1", config)
+        self.assertIn("tab_bar_show_new_tab_button yes", config)
+        Screen, modules, fast, data = self.renderer()
+        # Kitty bypasses title templates for synthetic tabs.
+        modules["kitty.tab_bar"].apply_title_template = lambda _, tab, i: (
+            tab.title if tab.tab_id < 0 else f" {i} {tab.title} ")
+        items = [SimpleNamespace(tab_id=i, title="project") for i in range(1, 9)]
+        items[0].title = "+"
+        button = SimpleNamespace(tab_id=-1, title="+")
+        for item in items + [button]:
+            item._replace = lambda item=item, **_: item
+        bar = SimpleNamespace(tab_bar_align="start")
+        fast.get_boss = lambda: SimpleNamespace(os_window_map={1: SimpleNamespace(tab_bar=bar)},
+                                               tab_for_id=lambda _: None)
+        for count in (1, 8):
+            bar.last_laid_out_tabs = items[:count] + [button]
+            for columns in (80, 120, 160):
+                with self.subTest(count=count, columns=columns), patch.dict(sys.modules, modules), patch.object(
+                        tabs, "get_monitor", return_value=SimpleNamespace(snapshot=lambda: self.snapshot)):
+                    screen = Screen(columns)
+                    for i, item in enumerate(bar.last_laid_out_tabs, 1):
+                        start = screen.cursor.x
+                        end = tabs.draw_tab(data, screen, item, start, columns, i, item is button,
+                                            SimpleNamespace(for_layout=False))
+                    self.assertTrue(screen.row.startswith(" 1 +"))
+                    self.assertEqual(screen.row[start:end + 1], " + " if count == 8 and columns == 80 else "  +  ")
+                    if "↓" in screen.row:
+                        self.assertGreater(screen.row.index("↓"), end + 1)
+
     def test_network_panel_survives_tab_alignment(self):
         Screen, modules, fast, draw_data = self.renderer()
 
