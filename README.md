@@ -122,6 +122,8 @@ If the active kubeconfig is unreadable or the environment cannot be verified, bo
 
 Click `+` after the last tab or double-click empty space on the tab bar to open a tab. The bar appears with one tab. The `custom` style enlarges the button.
 
+In the horizontal [network panel](#kitty-network-panel) (`custom`), click `×` to close the tab under the pointer. When space is tight only the active tab may show `×`. It disappears on very narrow tabs and on the last remaining tab. Kitty still handles confirmation. In any style, use `Command/Super+W` to close the active tab.
+
 The tab bar uses a flat layout with gaps, a high-contrast active tab, numbers, and compact titles. Use `Command/Super+1…9` to jump to a tab by number, `Command/Super+P` to open the tab list, and `Command/Super+Shift+T` to name the session. On Ubuntu, use `Ctrl+Shift+1…9` to jump to a tab and `Ctrl+Shift+Left/Right` to move between adjacent tabs. The numbered shortcuts override Kitty's pane shortcuts on Ubuntu. [Ubuntu GNOME (Russian)](docs/ubuntu-24.04-gnome.md) · [Ubuntu KDE (Russian)](docs/ubuntu-24.04-kde.md).
 
 Tab titles retain the directory while a program runs (for example, `project htop`) and include the host and command reported by the server over SSH. Kubie tabs give the environment badge and cluster category priority when space runs short. Starship separates context from the input line and shows Git status counters. [Appearance and prompt options (Russian)](docs/appearance.md) · [Kitty tab settings (Russian)](docs/kitty-tabs.md).

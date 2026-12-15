@@ -352,6 +352,175 @@ class LayoutTests(unittest.TestCase):
                     if "↓" in screen.row:
                         self.assertGreater(screen.row.index("↓"), end + 1)
 
+    def button_fixture(self):
+        Screen, modules, fast, data = self.renderer()
+        modules["kitty"].fast_data_types = fast
+        modules["kitty.tab_bar"].apply_title_template = lambda _, tab, i: (
+            tab.title if tab.tab_id < 0 else f" {i} {tab.title} ")
+        bar = SimpleNamespace(tab_bar_align="start", draw_func=tabs.draw_tab, is_vertical=False,
+                              cell_width=10, window_geometry=SimpleNamespace(left=7), tab_extents=[])
+        manager = SimpleNamespace(tab_bar=bar, tabs=[], handle_tab_bar_mouse=Mock(),
+                                  mark_tab_bar_dirty=Mock(), recent_tab_bar_mouse_events=[])
+        manager.tab_for_id = lambda tid: next((t for t in manager.tabs if t.tab_id == tid), None)
+        boss = SimpleNamespace(os_window_map={1: manager}, tab_for_id=manager.tab_for_id, close_tab=Mock())
+        fast.get_boss = lambda: boss
+        fast.GLFW_MOUSE_BUTTON_LEFT, fast.GLFW_PRESS, fast.GLFW_RELEASE = 0, 1, 0
+        fast.get_click_interval = lambda: 0.5
+        fast.drag = (0, False)
+        fast.get_tab_being_dragged = lambda: fast.drag
+        fast.set_tab_being_dragged = lambda *args: setattr(fast, "drag", args or (0, False))
+        clock = Mock(return_value=1.0)
+        for context in (patch.dict(sys.modules, modules), patch.object(tabs, "monotonic", clock),
+                        patch.object(tabs, "get_monitor", return_value=SimpleNamespace(snapshot=lambda: self.snapshot))):
+            context.start()
+            self.addCleanup(context.stop)
+
+        def tab_at(x, y):
+            col = (x - bar.window_geometry.left) // bar.cell_width
+            return next((e.tab_id for e in bar.tab_extents if e.x.start <= col <= e.x.end and 0 <= y < 20), 0)
+
+        bar.tab_id_at = tab_at
+
+        def paint(labels, columns=120, active=1):
+            screen = Screen(columns)
+            items = [SimpleNamespace(tab_id=tid, title=title, is_active=tid == active, name=title)
+                     for tid, title in [*labels, (-1, "+")]]
+            for item in items:
+                item._replace = lambda item=item, **_: item
+            manager.tabs = items[:-1]
+            bar.last_laid_out_tabs = items
+            bar.tab_extents = []
+            for i, item in enumerate(items, 1):
+                start = screen.cursor.x
+                end = tabs.draw_tab(data, screen, item, start, columns, i, item is items[-1],
+                                    SimpleNamespace(for_layout=False))
+                bar.tab_extents.append(SimpleNamespace(tab_id=item.tab_id, x=SimpleNamespace(start=start, end=end)))
+            return screen.row
+
+        return manager, boss.close_tab, clock, paint
+
+    def test_adaptive_close_buttons_and_stable_focus(self):
+        manager, _, _, paint = self.button_fixture()
+        labels = list(enumerate(("infra", "infra", "project", "config", "scripts", "test", "editor", "api"), 1))
+        self.assertNotIn("×", paint(labels[:1]))
+        self.assertEqual(paint(labels[:3], 80).count("×"), 3)
+        self.assertEqual(paint(labels, 160).count("×"), 8)
+        rates = paint(labels, 120, active=8)
+        self.assertIn("8 api × ", rates)
+        self.assertIn("↓", rates)
+        self.assertEqual(rates.count("×"), 1)
+        row = paint(labels, 80, active=8)
+        self.assertIn("8 a… × ", row)
+        self.assertEqual(row.count("×"), 1)
+        before = manager.tab_bar.tab_extents
+        self.assertEqual(paint(labels, 80, active=3).count("×"), 1)
+        self.assertEqual(before, manager.tab_bar.tab_extents)
+        self.assertNotIn("×", paint(labels, 48))
+        self.assertIn("+", paint(labels, 48))
+        self.assertFalse(tabs.close_fits(" 1 \x1b[48;2;128;0;0mPROD\x1b[0m LAB", 10, 1))
+
+    def test_click_uses_painted_extent_after_alignment_and_real_tab_id(self):
+        manager, close, _, paint = self.button_fixture()
+        row = paint([(1, "×"), (42, "deploy")])
+        handler = manager.handle_tab_bar_mouse
+        bar = manager.tab_bar
+        # Simulate Kitty shifting the real extents after painting.
+        for e in bar.tab_extents:
+            e.x.start += 5
+            e.x.end += 5
+        x = (row.rindex("×") + 5) * 10 + 12
+        for dx in (-10, 0, 10):
+            self.assertEqual(handler.target_at(x + dx, 10), 42)
+        for dx in (-20, 20):
+            self.assertIsNone(handler.target_at(x + dx, 10))
+        self.assertIsNone(handler.target_at(x, 21))
+        self.assertIsNone(handler.target_at((row.index("×") + 5) * 10 + 12, 10))
+        self.assertIsNone(handler.target_at((row.index("+") + 5) * 10 + 12, 10))
+        handler(x, 10, 0, 0, 1)
+        close.assert_not_called()
+        handler(x, 10, 0, 0, 0)
+        close.assert_called_once_with(manager.tabs[1])
+        handler.native.assert_not_called()
+
+    def test_drag_hold_relayout_and_last_tab_cancel_close(self):
+        manager, close, clock, paint = self.button_fixture()
+        pair = [(1, "logs"), (2, "logs")]
+        x = paint(pair).index("×") * 10 + 12
+        handler = manager.handle_tab_bar_mouse
+        for case in ("drag-back", "release-away", "hold", "reordered", "last", "modifier", "lost"):
+            with self.subTest(case=case):
+                paint(pair)
+                clock.return_value += 2
+                handler(x, 10, 0, 0, 1)
+                self.assertIsNotNone(handler.pressed)
+                if case == "drag-back":
+                    handler(x + 50, 10, -1, 0, -1)
+                    handler(x, 10, -1, 0, -1)
+                elif case == "reordered":
+                    paint(pair[::-1])
+                elif case == "last":
+                    manager.tabs.pop()
+                elif case == "hold":
+                    clock.return_value += 1
+                elif case == "lost":
+                    handler.fast.set_tab_being_dragged()
+                handler(x, 30 if case == "release-away" else 10, 0, int(case == "modifier"), 0)
+                self.assertIsNone(handler.pressed)
+                self.assertEqual(handler.fast.drag, (0, False))
+                close.assert_not_called()
+
+    def test_repeat_click_cannot_close_next_tab_or_newly_active_tab(self):
+        manager, close, clock, paint = self.button_fixture()
+        labels = [(i, "project") for i in range(1, 4)]
+        x = paint(labels).index("×") * 10 + 12
+        handler = manager.handle_tab_bar_mouse
+
+        def click():
+            handler(x, 10, 0, 0, 1)
+            handler(x, 10, 0, 0, 0)
+
+        click()
+        paint(labels[1:])
+        clock.return_value += 0.1
+        click()
+        close.assert_called_once()
+        clock.return_value += 1
+        x = paint(labels, 32, active=2).index("×") * 10 + 12
+        paint(labels, 32, active=1)
+        click()
+        paint(labels, 32, active=2)
+        clock.return_value += 0.1
+        click()
+        close.assert_called_once()
+        clock.return_value += 1
+        click()
+        self.assertEqual(close.call_count, 2)
+
+    def test_reload_and_native_handlers(self):
+        manager, close, _, paint = self.button_fixture()
+        native = manager.handle_tab_bar_mouse
+        labels = [(1, "logs"), (2, "infra")]
+        x = paint(labels).index("×") * 10 + 12
+        first = manager.handle_tab_bar_mouse
+        paint(labels)
+        self.assertIs(first, manager.handle_tab_bar_mouse)
+        manager.tab_bar.draw_func = object()  # native fade after reload
+        for event in ((x, 10, 0, 0, 1), (x, 10, 0, 0, 0)):
+            manager.handle_tab_bar_mouse(*event)
+            native.assert_called_with(*event)
+        paint(labels)
+        self.assertIs(manager.handle_tab_bar_mouse.native, native)
+        pending = manager.handle_tab_bar_mouse
+        pending(x, 10, 0, 0, 1)
+        manager.tab_bar.draw_func = object()
+        paint(labels)
+        self.assertEqual(pending.fast.drag, (0, False))
+        manager.handle_tab_bar_mouse(x, 10, 0, 0, 0)
+        for event in ((x, 10, 2, 0, 1), (x, 10, 0, 4, 1), (17, 10, 0, 0, 1), (600, 10, 0, 0, 1)):
+            manager.handle_tab_bar_mouse(*event)
+            native.assert_called_with(*event)
+        close.assert_not_called()
+
     def test_network_panel_survives_tab_alignment(self):
         Screen, modules, fast, draw_data = self.renderer()
 

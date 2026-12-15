@@ -675,6 +675,151 @@ def draw_network_panel(tab_bar, screen, segments, start, background):
     tab_bar.align = align_tabs_then_paint
 
 
+CLOSE_WIDTH = 3
+MIN_CLOSE_TAB = 9  # " 1 a…" plus three button cells and the gap.
+
+
+def close_layout(desired, available, priorities, enabled):
+    # A full row of buttons can cost the graphs, but should not hide
+    # the rates if the original labels and a compact panel fit.
+    spare = available - sum(desired)
+    cost = len(desired) * CLOSE_WIDTH if enabled else 0
+    segments, panel = panel_segments(max(0, spare - cost))
+    if cost and not panel and spare > 0:
+        segments, panel = panel_segments(spare)
+    show_all = enabled and spare - panel >= cost
+    if show_all:
+        desired = [w + CLOSE_WIDTH for w in desired]
+    elif enabled:
+        # Allocate once independently of focus. Even a short title such
+        # as "api" should still have a letter to the left of the ellipsis.
+        desired = [max(w, MIN_CLOSE_TAB) for w in desired]
+        padding = max(0, available - panel - sum(desired)) // len(desired)
+        desired = [w + padding for w in desired]
+    return allocate_widths(desired, available - panel, priorities), show_all, segments, panel
+
+
+def close_fits(title, width, index):
+    if width < MIN_CLOSE_TAB + len(str(index)) - 1:
+        return False
+    # Preserve a colored Kubie badge when it would otherwise be clipped.
+    if "\x1b[48" in title:
+        text = re.sub(r"\x1b\[[0-9;:]*m", "", title)
+        badge = re.match(r" *\d+ \S+", text)
+        if badge and badge.end() > width - 1 - CLOSE_WIDTH:
+            return False
+    return True
+
+
+class CloseButtons:
+    """Handle only our painted × buttons, scoped to one Kitty tab manager."""
+
+    def __init__(self, manager, native, fast):
+        self.manager = manager
+        self.native = native
+        self.fast = fast
+        self.renderer = manager.tab_bar.draw_func
+        self.visible = set()
+        self.pressed = None
+        self.last_release = None
+
+    def target_at(self, x, y):
+        bar = self.manager.tab_bar
+        tab_id = bar.tab_id_at(int(x), int(y))
+        if tab_id not in self.visible or len(self.manager.tabs) < 2:
+            return None
+        # Kitty shifts the extents after drawing for center/end alignment.
+        # The inclusive end cell is the gap, outside the button.
+        col = (int(x) - bar.window_geometry.left) // bar.cell_width
+        for extent in bar.tab_extents:
+            if extent.tab_id == tab_id and extent.x.end - CLOSE_WIDTH <= col < extent.x.end:
+                return tab_id
+        return None
+
+    def release(self):
+        tab_id = self.pressed[0]
+        self.pressed = None
+        tracked = self.fast.get_tab_being_dragged()[:2] == (tab_id, False)
+        if tracked:
+            self.fast.set_tab_being_dragged()
+        return tracked
+
+    def __call__(self, x, y, button, modifiers, action):
+        fast, manager = self.fast, self.manager
+        bar = manager.tab_bar
+        left = button == fast.GLFW_MOUSE_BUTTON_LEFT
+        current = bar.draw_func is self.renderer and not bar.is_vertical
+        now = monotonic()
+        if self.pressed is not None:
+            tab_id, px, py, at = self.pressed
+            # Match Kitty's five-pixel click tolerance. Moving away cancels
+            # permanently, even if the pointer returns before release.
+            same = (current and not modifiers and (x - px)**2 + (y - py)**2 < 25
+                    and self.target_at(x, y) == tab_id)
+            if button == -1 and same:
+                return
+            tracking = self.release()
+            manager.mark_tab_bar_dirty()
+            if left and action == fast.GLFW_RELEASE:
+                self.last_release = (x, now, True)
+                if same and tracking and now - at <= fast.get_click_interval():
+                    tab = manager.tab_for_id(tab_id)
+                    if tab is not None:
+                        fast.get_boss().close_tab(tab)
+                return
+            if button == -1:
+                return
+
+        if current and left:
+            if action == fast.GLFW_PRESS and not modifiers:
+                target = self.target_at(x, y)
+                # A second press can land on a different × or + after closing,
+                # or on a newly visible × after activating a narrow tab.
+                if self.last_release:
+                    prev_x, when, was_close = self.last_release
+                    if ((target or was_close) and abs(x - prev_x) <= bar.cell_width * CLOSE_WIDTH
+                            and now - when <= max(0.4, fast.get_click_interval())):
+                        manager.recent_tab_bar_mouse_events.clear()
+                        return
+                if target and not fast.get_tab_being_dragged()[0]:
+                    self.pressed = (target, x, y, now)
+                    manager.recent_tab_bar_mouse_events.clear()
+                    # Kitty reports motion and outside releases only while
+                    # tracking a press. Never start a drag from the button.
+                    fast.set_tab_being_dragged(target, False, x, y)
+                    manager.mark_tab_bar_dirty()
+                    return
+            elif action == fast.GLFW_RELEASE:
+                self.last_release = (x, now, False)
+        return self.native(x, y, button, modifiers, action)
+
+
+def close_buttons(manager):
+    # Kitty has no public API for a clickable region inside a tab. Leave
+    # unsupported versions alone and never wrap a previous reload twice.
+    native = getattr(manager, "handle_tab_bar_mouse", None)
+    if native is None:
+        return None
+    previous = getattr(manager, "_dotfiles_close_buttons", None)
+    if native is previous:
+        if isinstance(previous, CloseButtons) and previous.renderer is manager.tab_bar.draw_func:
+            return previous
+        if previous.pressed is not None:
+            previous.release()
+        native = previous.native
+    from kitty import fast_data_types as fast
+    if not (all(hasattr(manager.tab_bar, key) for key in ("draw_func", "is_vertical", "tab_id_at",
+                                                          "tab_extents", "window_geometry", "cell_width"))
+            and all(hasattr(manager, key) for key in ("recent_tab_bar_mouse_events", "tabs", "tab_for_id"))
+            and all(hasattr(fast, key) for key in ("get_click_interval", "set_tab_being_dragged",
+                                                  "get_tab_being_dragged", "GLFW_PRESS", "GLFW_RELEASE",
+                                                  "GLFW_MOUSE_BUTTON_LEFT"))):
+        return None
+    buttons = CloseButtons(manager, native, fast)
+    manager.handle_tab_bar_mouse = manager._dotfiles_close_buttons = buttons
+    return buttons
+
+
 def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, extra_data):
     from kitty.fast_data_types import get_boss, wcswidth
     from kitty.tab_bar import apply_title_template, draw_attributed_string, draw_tab_with_fade
@@ -685,6 +830,9 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
     boss = get_boss()
     manager = boss.os_window_map.get(draw_data.os_window_id)
     tab_bar = manager.tab_bar if manager else None
+    buttons = close_buttons(manager)
+    if buttons and index == 1 and not extra_data.for_layout:
+        buttons.visible.clear()
     data = tab_bar.last_laid_out_tabs if tab_bar is not None else (tab,)
     titles = [apply_title_template(draw_data, item, i + 1).split("\n", 1)[0].rstrip() for i, item in enumerate(data)]
     # SGR prefixes and transient attention icons must not shift tab boundaries.
@@ -702,9 +850,9 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
         preferred = 5 if sum(desired) + 6 <= screen.columns else 3
         button_width = min(preferred, max(0, screen.columns - len(desired) - 1))
     available = screen.columns - button_width - 1
-    segments, panel_width = panel_segments(max(0, available - sum(desired)))
+    can_close = buttons is not None and len(desired) > 1
     priorities = [i for i, item in enumerate(data) if item.title.startswith("root@")]
-    widths = allocate_widths(desired, available - panel_width, priorities)
+    widths, show_all, segments, panel_width = close_layout(desired, available, priorities, can_close)
     if button:
         widths.append(button_width)
     width = widths[index - 1]
@@ -712,6 +860,9 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
         screen.cursor.x = width
         return width
 
+    show_close = (can_close and tab.tab_id > 0
+                  and (show_all or (tab.is_active and close_fits(titles[index - 1], width, index))))
+    title_width = width - 1 - (CLOSE_WIDTH if show_close else 0)
     start = sum(widths[:index - 1])
     screen.cursor.x = start
     screen.cursor.bg = (color_as_int(draw_data.tab_bg(tab)) << 8) | 2
@@ -721,16 +872,25 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
         screen.cursor.fg = (0x88c0d0 << 8) | 2
         screen.cursor.x = start + width // 2
         screen.draw("+")
-    elif width > 1:
+    elif title_width > 0:
         title = titles[index - 1]
-        if wcswidth(re.sub(r"\x1b\[[0-9;:]*m", "", title)) > width - 1:
+        if wcswidth(re.sub(r"\x1b\[[0-9;:]*m", "", title)) > title_width:
             fg = color_as_int(draw_data.tab_fg(tab))
             restore_fg = f"\x1b[38;2;{fg >> 16};{(fg >> 8) & 255};{fg & 255}m"
             current = boss.tab_for_id(tab.tab_id)
             cache = getattr(current.active_window, "_dotfiles_title_cache", None) if current and not current.name else None
-            fitted = fit_kubernetes_title(title, width - 1, *cache[2:]) if cache and len(cache) == 4 else None
-            title = fitted if fitted is not None else fit_title(title, width - 1, restore_fg)
+            fitted = fit_kubernetes_title(title, title_width, *cache[2:]) if cache and len(cache) == 4 else None
+            title = fitted if fitted is not None else fit_title(title, title_width, restore_fg)
         draw_attributed_string(title, screen)
+    if show_close:
+        screen.cursor.x = start + title_width
+        screen.cursor.bg = (color_as_int(draw_data.tab_bg(tab)) << 8) | 2
+        pressed = buttons.pressed and buttons.pressed[0] == tab.tab_id
+        fg = 0xbf616a if pressed else color_as_int(draw_data.tab_fg(tab))
+        screen.cursor.fg = (fg << 8) | 2
+        screen.cursor.bold = screen.cursor.italic = False
+        screen.draw(" × ")
+        buttons.visible.add(tab.tab_id)
     screen.cursor.x = start + width
     end = max(start, screen.cursor.x - 1)
     screen.cursor.bg = (color_as_int(draw_data.default_bg) << 8) | 2
