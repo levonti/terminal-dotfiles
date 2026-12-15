@@ -693,9 +693,20 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
                      for i, item in enumerate(data)]
     desired = [min(draw_data.max_tab_title_length or 28, wcswidth(re.sub(r"\x1b\[[0-9;:]*m", "", title)) + 1)
                for title in stable_titles]
-    segments, panel_width = panel_segments(max(0, screen.columns - sum(desired) - 1))
+    # Kitty appends a synthetic tab for both the button and drag targets.
+    # Reserve its whole hit area, even when the real tabs need truncating.
+    button = getattr(data[-1], "tab_id", 0) < 0 and data[-1].title == "+"
+    button_width = 0
+    if button:
+        desired.pop()
+        preferred = 5 if sum(desired) + 6 <= screen.columns else 3
+        button_width = min(preferred, max(0, screen.columns - len(desired) - 1))
+    available = screen.columns - button_width - 1
+    segments, panel_width = panel_segments(max(0, available - sum(desired)))
     priorities = [i for i, item in enumerate(data) if item.title.startswith("root@")]
-    widths = allocate_widths(desired, screen.columns - panel_width - 1, priorities)
+    widths = allocate_widths(desired, available - panel_width, priorities)
+    if button:
+        widths.append(button_width)
     width = widths[index - 1]
     if extra_data.for_layout:
         screen.cursor.x = width
@@ -704,9 +715,13 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
     start = sum(widths[:index - 1])
     screen.cursor.x = start
     screen.cursor.bg = (color_as_int(draw_data.tab_bg(tab)) << 8) | 2
-    screen.draw(" " * max(0, width - 1))
+    screen.draw(" " * (width if button and is_last else max(0, width - 1)))
     screen.cursor.x = start
-    if width > 1:
+    if button and is_last and width:
+        screen.cursor.fg = (0x88c0d0 << 8) | 2
+        screen.cursor.x = start + width // 2
+        screen.draw("+")
+    elif width > 1:
         title = titles[index - 1]
         if wcswidth(re.sub(r"\x1b\[[0-9;:]*m", "", title)) > width - 1:
             fg = color_as_int(draw_data.tab_fg(tab))
@@ -720,7 +735,7 @@ def draw_tab(draw_data, screen, tab, before, max_tab_length, index, is_last, ext
     end = max(start, screen.cursor.x - 1)
     screen.cursor.bg = (color_as_int(draw_data.default_bg) << 8) | 2
     screen.cursor.bold = screen.cursor.italic = False
-    if width:
+    if width and not (button and is_last):
         screen.cursor.x -= 1
         screen.draw(" ")
     if is_last and panel_width:

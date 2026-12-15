@@ -120,6 +120,8 @@ If the active kubeconfig is unreadable or the environment cannot be verified, bo
 
 ## Kitty tabs
 
+Click `+` after the last tab or double-click empty space on the tab bar to open a tab. The bar appears with one tab. The `custom` style enlarges the button.
+
 The tab bar uses a flat layout with gaps, a high-contrast active tab, numbers, and compact titles. Use `Command/Super+1…9` to jump to a tab by number, `Command/Super+P` to open the tab list, and `Command/Super+Shift+T` to name the session. On Ubuntu, use `Ctrl+Shift+1…9` to jump to a tab and `Ctrl+Shift+Left/Right` to move between adjacent tabs. The numbered shortcuts override Kitty's pane shortcuts on Ubuntu. [Ubuntu GNOME (Russian)](docs/ubuntu-24.04-gnome.md) · [Ubuntu KDE (Russian)](docs/ubuntu-24.04-kde.md).
 
 Tab titles retain the directory while a program runs (for example, `project htop`) and include the host and command reported by the server over SSH. Kubie tabs give the environment badge and cluster category priority when space runs short. Starship separates context from the input line and shows Git status counters. [Appearance and prompt options (Russian)](docs/appearance.md) · [Kitty tab settings (Russian)](docs/kitty-tabs.md).
@@ -146,10 +148,10 @@ To enable the panel on this device, including with one tab, run the following co
 printf '%s\n' 'tab_bar_style custom' 'tab_bar_min_tabs 1' > "$HOME/.config/kitty/terminal-dotfiles-network.conf"
 ```
 
-To disable it and show the regular tab bar from two tabs onward, run the following command.
+To disable it and show the regular tab bar even with one tab, run the following command.
 
 ```sh
-printf '%s\n' 'tab_bar_style fade' 'tab_bar_min_tabs 2' > "$HOME/.config/kitty/terminal-dotfiles-network.conf"
+printf '%s\n' 'tab_bar_style fade' 'tab_bar_min_tabs 1' > "$HOME/.config/kitty/terminal-dotfiles-network.conf"
 ```
 
 Reload Kitty with `Ctrl+Shift+F5` on Linux or `Ctrl+Command+,` on macOS. These commands change only the dedicated override, which Kitty reads after `kitty.local.conf`. Remove it with `rm -f "$HOME/.config/kitty/terminal-dotfiles-network.conf"` to return to the other configuration files. [Network panel guide (Russian)](docs/network-panel.md).
