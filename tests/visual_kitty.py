@@ -94,7 +94,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kitty", type=Path, help="Путь к исполняемому файлу Kitty")
     parser.add_argument("style", choices=("fade", "custom"))
-    parser.add_argument("tabs", type=int, choices=(1, 8))
+    parser.add_argument("tabs", type=int, choices=(1, 3, 8))
     args = parser.parse_args()
     if sys.prefix == sys.base_prefix:
         parser.error("Сначала создайте окружение через uv venv")
